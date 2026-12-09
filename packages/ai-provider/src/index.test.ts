@@ -5,10 +5,30 @@ import { toSanitizedEvidence } from './index';
 import type { PageObservation } from '@aiwta/contracts';
 
 const observation: PageObservation = {
-  id: 'obs', scanId: 's', viewportProjectId: 'desktop-chromium', requestedUrl: 'https://example.test/account?token=abc',
-  finalUrl: 'https://example.test/account?token=abc', title: 'Contact jane@example.com', titleEvidenceId: 't', capturedAt: new Date().toISOString(),
-  viewport: { width: 1440, height: 900, isMobile: false }, pageStatus: 'loaded', headings: [], landmarks: [],
-  elements: [{ id: 'e', type: 'input', label: 'Phone', placeholder: '555-555-5555', visible: true, enabled: true, evidenceId: 'e1' }], consoleIssues: []
+  id: 'obs',
+  scanId: 's',
+  viewportProjectId: 'desktop-chromium',
+  requestedUrl: 'https://example.test/account?token=abc',
+  finalUrl: 'https://example.test/account?token=abc',
+  title: 'Contact jane@example.com',
+  titleEvidenceId: 't',
+  capturedAt: new Date().toISOString(),
+  viewport: { width: 1440, height: 900, isMobile: false },
+  pageStatus: 'loaded',
+  headings: [],
+  landmarks: [],
+  elements: [
+    {
+      id: 'e',
+      type: 'input',
+      label: 'Phone',
+      placeholder: '555-555-5555',
+      visible: true,
+      enabled: true,
+      evidenceId: 'e1',
+    },
+  ],
+  consoleIssues: [],
 };
 
 test('sanitizes user-visible evidence before it is sent to a provider', () => {

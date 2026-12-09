@@ -13,7 +13,10 @@ export class HealthController {
       const queue = await this.queues.health();
       return { status: 'ok', database: 'ok', ...queue, timestamp: new Date().toISOString() };
     } catch {
-      throw new ServiceUnavailableException({ code: 'DEPENDENCY_UNAVAILABLE', message: 'PostgreSQL or Redis is not ready. Start local infrastructure and retry.' });
+      throw new ServiceUnavailableException({
+        code: 'DEPENDENCY_UNAVAILABLE',
+        message: 'PostgreSQL or Redis is not ready. Start local infrastructure and retry.',
+      });
     }
   }
 }

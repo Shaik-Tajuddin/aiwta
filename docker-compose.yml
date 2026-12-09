@@ -9,11 +9,11 @@ services:
       POSTGRES_USER: aiwta
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      - "127.0.0.1:5432:5432"
+      - '127.0.0.1:5432:5432'
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
       interval: 5s
       timeout: 5s
       retries: 20
@@ -22,13 +22,13 @@ services:
   redis:
     image: redis:7.4.2-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ['redis-server', '--appendonly', 'yes']
     ports:
-      - "127.0.0.1:6379:6379"
+      - '127.0.0.1:6379:6379'
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ['CMD', 'redis-cli', 'ping']
       interval: 5s
       timeout: 3s
       retries: 20
@@ -39,20 +39,26 @@ services:
       dockerfile: apps/golden-site/Dockerfile
     restart: unless-stopped
     ports:
-      - "127.0.0.1:3010:8080"
+      - '127.0.0.1:3010:8080'
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
       interval: 5s
       timeout: 3s
       retries: 10
 
   browser-worker:
-    profiles: ["workers"]
+    profiles: ['workers']
     build:
       context: .
       dockerfile: infrastructure/docker/browser-worker.Dockerfile
     init: true
-    user: "pwuser"
+    user: 'pwuser'
     mem_limit: 3g
     cpus: 1.5
     pids_limit: 256
@@ -82,15 +88,15 @@ services:
         condition: service_healthy
     security_opt:
       - no-new-privileges:true
-    cap_drop: ["ALL"]
+    cap_drop: ['ALL']
 
   test-runner:
-    profiles: ["workers"]
+    profiles: ['workers']
     build:
       context: .
       dockerfile: infrastructure/docker/test-runner.Dockerfile
     init: true
-    user: "pwuser"
+    user: 'pwuser'
     mem_limit: 3g
     cpus: 1.5
     pids_limit: 256
@@ -113,7 +119,7 @@ services:
         condition: service_healthy
     security_opt:
       - no-new-privileges:true
-    cap_drop: ["ALL"]
+    cap_drop: ['ALL']
 
 volumes:
   postgres_data:

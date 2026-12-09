@@ -1,1 +1,3 @@
-export interface BrowserInspectionJob { scanId: string; }
+export interface BrowserInspectionJob {
+  scanId: string;
+}

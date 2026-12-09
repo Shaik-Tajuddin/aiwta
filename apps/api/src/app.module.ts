@@ -9,7 +9,13 @@ import { ScansController } from './scans.controller';
 import { ScansService } from './scans.service';
 
 @Module({
-  controllers: [HealthController, ScansController, ProjectsController, ArtifactsController, RepairsController],
-  providers: [QueueService, ScansService, RepairsService]
+  controllers: [
+    HealthController,
+    ScansController,
+    ProjectsController,
+    ArtifactsController,
+    RepairsController,
+  ],
+  providers: [QueueService, ScansService, RepairsService],
 })
 export class AppModule {}

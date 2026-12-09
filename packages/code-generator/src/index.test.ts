@@ -8,14 +8,41 @@ import { zipProject, generateProject } from './index';
 import type { TestScenario } from '@aiwta/contracts';
 
 const scenario: TestScenario = {
-  id: 'scenario-1', scenarioKey: 'welcome-heading', title: 'The welcome heading is visible', description: '', category: 'smoke', priority: 'low',
-  steps: [{ kind: 'heading_visible', expected: 'Welcome to the fixture', evidenceId: 'heading-1', viewportProjectIds: ['desktop-chromium'] }],
-  expectedResults: ['The heading Welcome to the fixture is visible.'], evidenceIds: ['heading-1'], evidenceClass: 'observed', confidence: 0.8, reviewStatus: 'approved', risk: 'read_only'
+  id: 'scenario-1',
+  scenarioKey: 'welcome-heading',
+  title: 'The welcome heading is visible',
+  description: '',
+  category: 'smoke',
+  priority: 'low',
+  steps: [
+    {
+      kind: 'heading_visible',
+      expected: 'Welcome to the fixture',
+      evidenceId: 'heading-1',
+      viewportProjectIds: ['desktop-chromium'],
+    },
+  ],
+  expectedResults: ['The heading Welcome to the fixture is visible.'],
+  evidenceIds: ['heading-1'],
+  evidenceClass: 'observed',
+  confidence: 0.8,
+  reviewStatus: 'approved',
+  risk: 'read_only',
 };
 
 test('scenario contract only permits read-only assertion steps', () => {
   assert.equal(scenario.risk, 'read_only');
-  assert.ok(scenario.steps.every((step) => ['title_visible', 'heading_visible', 'button_visible', 'link_visible', 'form_control_visible'].includes(step.kind)));
+  assert.ok(
+    scenario.steps.every((step) =>
+      [
+        'title_visible',
+        'heading_visible',
+        'button_visible',
+        'link_visible',
+        'form_control_visible',
+      ].includes(step.kind),
+    ),
+  );
 });
 
 test('generates a self-contained project ZIP only under local artifact storage', async () => {
@@ -23,8 +50,16 @@ test('generates a self-contained project ZIP only under local artifact storage',
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aiwta-code-generator-'));
   process.env.LOCAL_DATA_ROOT = root;
   try {
-    const generated = await generateProject({ projectId: 'generator-test-project', scanId: 'scan-test', name: 'aiwta-test-project', scenarios: [scenario] });
-    const spec = await fs.readFile(path.join(generated.directory, 'tests', 'generated.spec.ts'), 'utf8');
+    const generated = await generateProject({
+      projectId: 'generator-test-project',
+      scanId: 'scan-test',
+      name: 'aiwta-test-project',
+      scenarios: [scenario],
+    });
+    const spec = await fs.readFile(
+      path.join(generated.directory, 'tests', 'generated.spec.ts'),
+      'utf8',
+    );
     const scenarios = await fs.readFile(path.join(generated.directory, 'scenarios.json'), 'utf8');
     const readme = await fs.readFile(path.join(generated.directory, 'README.md'), 'utf8');
     assert.match(spec, /getByRole/);

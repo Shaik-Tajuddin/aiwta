@@ -10,11 +10,26 @@ export class ArtifactsController {
   @Get(':artifactId/download')
   async download(@Param('artifactId') artifactId: string, @Res() response: Response) {
     const artifact = await prisma.evidenceArtifact.findUnique({ where: { id: artifactId } });
-    if (!artifact) throw new NotFoundException({ code: 'ARTIFACT_NOT_FOUND', message: 'Artifact not found.' });
+    if (!artifact)
+      throw new NotFoundException({ code: 'ARTIFACT_NOT_FOUND', message: 'Artifact not found.' });
     const absolutePath = artifactPath(artifact.storageKey);
-    await fs.access(absolutePath).catch(() => { throw new NotFoundException({ code: 'ARTIFACT_MISSING', message: 'Artifact is no longer present in local storage.' }); });
+    await fs.access(absolutePath).catch(() => {
+      throw new NotFoundException({
+        code: 'ARTIFACT_MISSING',
+        message: 'Artifact is no longer present in local storage.',
+      });
+    });
     const extension = path.extname(absolutePath).toLowerCase();
-    const contentType = extension === '.png' ? 'image/png' : extension === '.jpg' || extension === '.jpeg' ? 'image/jpeg' : extension === '.json' ? 'application/json; charset=utf-8' : extension === '.zip' ? 'application/zip' : 'text/plain; charset=utf-8';
+    const contentType =
+      extension === '.png'
+        ? 'image/png'
+        : extension === '.jpg' || extension === '.jpeg'
+          ? 'image/jpeg'
+          : extension === '.json'
+            ? 'application/json; charset=utf-8'
+            : extension === '.zip'
+              ? 'application/zip'
+              : 'text/plain; charset=utf-8';
     response.setHeader('Content-Type', contentType);
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'private, no-store');

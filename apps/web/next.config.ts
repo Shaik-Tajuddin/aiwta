@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
   transpilePackages: ['@aiwta/contracts'],
   async rewrites() {
     return [{ source: '/api/:path*', destination: `${apiOrigin}/api/:path*` }];
-  }
+  },
 };
 
 export default nextConfig;

@@ -3,7 +3,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const publicDir = path.join(__dirname, 'public');
-const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8' };
+const mime = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+};
 const server = http.createServer((req, res) => {
   if (req.url === '/health') {
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
@@ -23,7 +27,9 @@ const server = http.createServer((req, res) => {
       res.end('not found');
       return;
     }
-    res.writeHead(200, { 'content-type': mime[path.extname(fullPath)] || 'application/octet-stream' });
+    res.writeHead(200, {
+      'content-type': mime[path.extname(fullPath)] || 'application/octet-stream',
+    });
     res.end(data);
   });
 });

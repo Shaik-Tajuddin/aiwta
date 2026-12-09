@@ -7,7 +7,9 @@ export class ProjectsController {
   constructor(private readonly scans: ScansService) {}
 
   @Post('projects/:projectId/execute')
-  execute(@Param('projectId') projectId: string) { return this.scans.startExecution(projectId); }
+  execute(@Param('projectId') projectId: string) {
+    return this.scans.startExecution(projectId);
+  }
 
   @Get('projects/:projectId/download')
   async download(@Param('projectId') projectId: string, @Res() response: Response) {
@@ -28,5 +30,7 @@ export class ProjectsController {
   }
 
   @Get('executions/:executionId')
-  execution(@Param('executionId') executionId: string) { return this.scans.getExecution(executionId); }
+  execution(@Param('executionId') executionId: string) {
+    return this.scans.getExecution(executionId);
+  }
 }

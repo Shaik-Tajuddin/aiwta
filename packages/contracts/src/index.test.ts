@@ -7,18 +7,26 @@ test('scan input requires explicit authorization and allows only HTTP(S)', () =>
   assert.equal(CreateScanSchema.safeParse(valid).success, true);
   assert.equal(CreateScanSchema.safeParse({ ...valid, authorizedToTest: false }).success, false);
   assert.equal(CreateScanSchema.safeParse({ ...valid, url: 'file:///etc/passwd' }).success, false);
-  assert.equal(CreateScanSchema.safeParse({ ...valid, url: 'https://user:pass@example.test' }).success, false);
+  assert.equal(
+    CreateScanSchema.safeParse({ ...valid, url: 'https://user:pass@example.test' }).success,
+    false,
+  );
 });
 
 test('executable scenario steps are limited to visible, read-only assertions', () => {
   const base = { kind: 'heading_visible', expected: 'Welcome', evidenceId: 'heading-1' };
   assert.equal(ScenarioStepSchema.safeParse(base).success, true);
   assert.equal(ScenarioStepSchema.safeParse({ ...base, kind: 'click_button' }).success, false);
-  assert.equal(ScenarioStepSchema.safeParse({ ...base, arbitraryCode: 'process.exit(1)' }).success, false);
+  assert.equal(
+    ScenarioStepSchema.safeParse({ ...base, arbitraryCode: 'process.exit(1)' }).success,
+    false,
+  );
 });
 
 test('redacts common sensitive text and credential query parameters', () => {
-  const clean = redactSensitiveText('Email jane@example.test, https://example.test/?token=abc123&key=keep-this&password=guess-me&access_token=hidden&public=ok');
+  const clean = redactSensitiveText(
+    'Email jane@example.test, https://example.test/?token=abc123&key=keep-this&password=guess-me&access_token=hidden&public=ok',
+  );
   assert.ok(!clean.includes('jane@example.test'));
   assert.ok(!clean.includes('abc123'));
   assert.ok(!clean.includes('guess-me'));
