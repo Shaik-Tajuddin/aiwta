@@ -1,0 +1,28 @@
+import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
+import { ScansService } from './scans.service';
+
+@Controller('scans')
+export class ScansController {
+  constructor(private readonly scans: ScansService) {}
+
+  @Post()
+  create(@Body() body: unknown) { return this.scans.createScan(body); }
+
+  @Get()
+  list() { return this.scans.listScans(); }
+
+  @Get(':scanId')
+  get(@Param('scanId') scanId: string) { return this.scans.getScan(scanId); }
+
+  @Get(':scanId/scenarios')
+  scenarios(@Param('scanId') scanId: string) { return this.scans.getScenarios(scanId); }
+
+  @Patch(':scanId/scenarios/:scenarioId')
+  review(@Param('scanId') scanId: string, @Param('scenarioId') scenarioId: string, @Body() body: unknown) { return this.scans.reviewScenario(scanId, scenarioId, body); }
+
+  @Post(':scanId/generate')
+  generate(@Param('scanId') scanId: string) { return this.scans.generateProject(scanId); }
+
+  @Post(':scanId/cancel')
+  cancel(@Param('scanId') scanId: string) { return this.scans.cancelScan(scanId); }
+}

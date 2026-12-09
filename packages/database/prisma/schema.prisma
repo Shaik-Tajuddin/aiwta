@@ -1,0 +1,219 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Scan {
+  id                 String              @id @default(uuid()) @db.Uuid
+  requestedUrl       String              @db.Text
+  displayUrl         String              @db.Text
+  requirements       String              @default("") @db.Text
+  authorized         Boolean             @default(false)
+  status             String              @default("CREATED") @db.VarChar(40)
+  currentStage       String              @default("CREATED") @db.VarChar(60)
+  errorCode          String?             @db.VarChar(80)
+  errorMessage       String?             @db.Text
+  config             Json?
+  createdAt          DateTime            @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime            @updatedAt @db.Timestamptz(6)
+  observations       PageObservation[]
+  scenarios          TestScenario[]
+  projects           GeneratedProject[]
+  stageEvents        ScanStageEvent[]
+  artifacts          EvidenceArtifact[]
+  responsiveFindings ResponsiveFinding[]
+  agentExecutions    AgentExecution[]
+
+  @@index([createdAt(sort: Desc)])
+  @@index([status, createdAt])
+  @@map("scans")
+}
+
+model ScanStageEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  scanId    String   @db.Uuid
+  stage     String   @db.VarChar(60)
+  status    String   @db.VarChar(20)
+  message   String   @db.Text
+  metadata  Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  scan      Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId, createdAt])
+  @@map("scan_stage_events")
+}
+
+model PageObservation {
+  id                String   @id @default(uuid()) @db.Uuid
+  scanId            String   @db.Uuid
+  viewportProjectId String   @db.VarChar(40)
+  pageModel         Json
+  screenshotKey     String?  @db.Text
+  capturedAt        DateTime @default(now()) @db.Timestamptz(6)
+  scan              Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@unique([scanId, viewportProjectId])
+  @@index([scanId])
+  @@map("page_observations")
+}
+
+model ResponsiveFinding {
+  id          String   @id @default(uuid()) @db.Uuid
+  scanId      String   @db.Uuid
+  findingKey  String   @db.VarChar(180)
+  type        String   @db.VarChar(60)
+  severity    String   @db.VarChar(20)
+  details     Json
+  evidenceIds Json
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  scan        Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@unique([scanId, findingKey])
+  @@index([scanId, severity])
+  @@map("responsive_findings")
+}
+
+model TestScenario {
+  id              String   @id @default(uuid()) @db.Uuid
+  scanId          String   @db.Uuid
+  scenarioKey     String   @db.VarChar(160)
+  title           String   @db.VarChar(140)
+  description     String   @default("") @db.Text
+  category        String   @db.VarChar(40)
+  priority        String   @db.VarChar(20)
+  steps           Json
+  expectedResults Json
+  evidenceIds     Json
+  evidenceClass   String   @db.VarChar(30)
+  confidence      Float
+  reviewStatus    String   @default("needs_review") @db.VarChar(30)
+  risk            String   @db.VarChar(30)
+  requirementRef  String?  @db.VarChar(100)
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(6)
+  scan            Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@unique([scanId, scenarioKey])
+  @@index([scanId, reviewStatus])
+  @@map("test_scenarios")
+}
+
+model EvidenceArtifact {
+  id         String   @id @default(uuid()) @db.Uuid
+  scanId     String   @db.Uuid
+  type       String   @db.VarChar(40)
+  storageKey String   @db.Text
+  sha256     String   @db.Char(64)
+  metadata   Json?
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  scan       Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId, type])
+  @@map("evidence_artifacts")
+}
+
+model GeneratedProject {
+  id              String           @id @default(uuid()) @db.Uuid
+  scanId          String           @db.Uuid
+  version         Int              @default(1)
+  status          String           @default("READY") @db.VarChar(30)
+  projectPath     String           @db.Text
+  zipPath         String?          @db.Text
+  manifest        Json
+  createdAt       DateTime         @default(now()) @db.Timestamptz(6)
+  scan            Scan             @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  testRuns        TestRun[]
+  repairProposals RepairProposal[] @relation("RepairSourceProject")
+  appliedRepairs  RepairProposal[] @relation("RepairAppliedProject")
+
+  @@unique([scanId, version])
+  @@index([scanId, createdAt])
+  @@map("generated_projects")
+}
+
+model TestRun {
+  id              String           @id @default(uuid()) @db.Uuid
+  projectId       String           @db.Uuid
+  status          String           @default("QUEUED") @db.VarChar(30)
+  baseUrlHash     String?          @db.Char(64)
+  summary         Json?
+  createdAt       DateTime         @default(now()) @db.Timestamptz(6)
+  startedAt       DateTime?        @db.Timestamptz(6)
+  completedAt     DateTime?        @db.Timestamptz(6)
+  logPath         String?          @db.Text
+  reportPath      String?          @db.Text
+  testFilter      String?          @db.Text
+  projectFilter   String?          @db.VarChar(60)
+  project         GeneratedProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  results         TestResult[]
+  repairProposals RepairProposal[] @relation("RepairSourceRun")
+  repairProposal  RepairProposal?  @relation("RepairRerun")
+
+  @@index([projectId, startedAt(sort: Desc)])
+  @@map("test_runs")
+}
+
+model TestResult {
+  id              String           @id @default(uuid()) @db.Uuid
+  testRunId       String           @db.Uuid
+  testKey         String           @db.VarChar(180)
+  projectName     String           @db.VarChar(60)
+  outcome         String           @db.VarChar(20)
+  durationMs      Int              @default(0)
+  error           Json?
+  testRun         TestRun          @relation(fields: [testRunId], references: [id], onDelete: Cascade)
+  repairProposals RepairProposal[]
+
+  @@index([testRunId, projectName, testKey])
+  @@map("test_results")
+}
+
+model RepairProposal {
+  id               String            @id @default(uuid()) @db.Uuid
+  testRunId        String            @db.Uuid
+  testResultId     String            @db.Uuid
+  sourceProjectId  String            @db.Uuid
+  appliedProjectId String?           @db.Uuid
+  rerunId          String?           @unique @db.Uuid
+  testKey          String            @db.VarChar(180)
+  projectName      String            @db.VarChar(60)
+  failureCategory  String            @db.VarChar(40)
+  status           String            @default("NEEDS_REVIEW") @db.VarChar(30)
+  attempt          Int               @default(1)
+  reason           String            @db.Text
+  evidenceIds      Json
+  patch            Json?
+  createdAt        DateTime          @default(now()) @db.Timestamptz(6)
+  reviewedAt       DateTime?         @db.Timestamptz(6)
+  rerunCompletedAt DateTime?         @db.Timestamptz(6)
+  testRun          TestRun           @relation("RepairSourceRun", fields: [testRunId], references: [id], onDelete: Cascade)
+  testResult       TestResult        @relation(fields: [testResultId], references: [id], onDelete: Cascade)
+  sourceProject    GeneratedProject  @relation("RepairSourceProject", fields: [sourceProjectId], references: [id], onDelete: Cascade)
+  appliedProject   GeneratedProject? @relation("RepairAppliedProject", fields: [appliedProjectId], references: [id], onDelete: SetNull)
+  rerun            TestRun?          @relation("RepairRerun", fields: [rerunId], references: [id], onDelete: SetNull)
+
+  @@unique([testRunId, testResultId])
+  @@index([sourceProjectId, testKey, createdAt])
+  @@map("repair_proposals")
+}
+
+model AgentExecution {
+  id            String   @id @default(uuid()) @db.Uuid
+  scanId        String   @db.Uuid
+  agentName     String   @db.VarChar(60)
+  promptVersion String   @db.VarChar(60)
+  provider      String   @db.VarChar(80)
+  model         String   @db.VarChar(160)
+  status        String   @db.VarChar(20)
+  usage         Json?
+  durationMs    Int      @default(0)
+  createdAt     DateTime @default(now()) @db.Timestamptz(6)
+  scan          Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId, createdAt])
+  @@map("agent_executions")
+}

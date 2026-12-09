@@ -1,0 +1,23 @@
+import { Controller, Get, NotFoundException, Param, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { prisma } from '@aiwta/database';
+import { artifactPath } from '@aiwta/storage';
+
+@Controller('artifacts')
+export class ArtifactsController {
+  @Get(':artifactId/download')
+  async download(@Param('artifactId') artifactId: string, @Res() response: Response) {
+    const artifact = await prisma.evidenceArtifact.findUnique({ where: { id: artifactId } });
+    if (!artifact) throw new NotFoundException({ code: 'ARTIFACT_NOT_FOUND', message: 'Artifact not found.' });
+    const absolutePath = artifactPath(artifact.storageKey);
+    await fs.access(absolutePath).catch(() => { throw new NotFoundException({ code: 'ARTIFACT_MISSING', message: 'Artifact is no longer present in local storage.' }); });
+    const extension = path.extname(absolutePath).toLowerCase();
+    const contentType = extension === '.png' ? 'image/png' : extension === '.jpg' || extension === '.jpeg' ? 'image/jpeg' : extension === '.json' ? 'application/json; charset=utf-8' : extension === '.zip' ? 'application/zip' : 'text/plain; charset=utf-8';
+    response.setHeader('Content-Type', contentType);
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.sendFile(absolutePath);
+  }
+}
