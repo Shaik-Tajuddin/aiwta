@@ -54,9 +54,11 @@ services:
 
   browser-worker:
     profiles: ['workers']
+    image: aiwta-playwright-worker:local
     build:
       context: .
-      dockerfile: infrastructure/docker/browser-worker.Dockerfile
+      dockerfile: infrastructure/docker/playwright-worker.Dockerfile
+    command: ['pnpm', '--filter', '@aiwta/browser-worker', 'dev']
     init: true
     user: 'pwuser'
     mem_limit: 3g
@@ -96,9 +98,11 @@ services:
 
   test-runner:
     profiles: ['workers']
+    image: aiwta-playwright-worker:local
     build:
       context: .
-      dockerfile: infrastructure/docker/test-runner.Dockerfile
+      dockerfile: infrastructure/docker/playwright-worker.Dockerfile
+    command: ['pnpm', '--filter', '@aiwta/test-runner', 'dev']
     init: true
     user: 'pwuser'
     mem_limit: 3g

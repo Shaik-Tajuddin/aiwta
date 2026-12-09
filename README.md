@@ -122,7 +122,7 @@ corepack pnpm dev                     # Web + API only (infra/workers already up
 corepack pnpm dev:web                 # Dashboard only
 corepack pnpm dev:api                 # API only; requires PostgreSQL and Redis
 corepack pnpm infra:up                # PostgreSQL, Redis, and golden fixture
-corepack pnpm workers:up              # Build and start isolated workers
+corepack pnpm workers:up              # Shared slim image (Chromium+WebKit); both workers
 corepack pnpm workers:down
 corepack pnpm docker:logs
 corepack pnpm typecheck
@@ -181,7 +181,7 @@ Only sanitized page observations and your optional requirements are sent to the 
 - **Scan reports a blocked URL:** Use an HTTPS public/staging host. Local/private hosts are blocked unless one exact host:port is deliberately added to `DEV_TARGET_ALLOWLIST`.
 - **AI reports a missing model/key:** Set `AI_PROVIDER=openai-compatible`, `AI_BASE_URL`, `AI_MODEL`, and `AI_API_KEY` in `.env`, then restart the worker with `corepack pnpm workers:up`.
 - **The model returns invalid output:** The scenario contract rejects it; no tests are generated from unvalidated output. Check provider compatibility and worker logs, not the API key value.
-- **Browser descriptor error:** Browser-worker/test-runner images and the workspace use Playwright 1.65.2. Rebuild workers with `corepack pnpm workers:up` after dependency changes.
+- **Browser descriptor error:** Both workers share `aiwta-playwright-worker:local` (Playwright 1.65.2, Chromium + WebKit only — no Firefox). Rebuild with `corepack pnpm workers:up` after dependency changes.
 
 ## Project status
 
