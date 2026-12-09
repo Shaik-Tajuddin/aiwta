@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ThemeToggle } from '../components/theme-toggle';
 
 type ScanListItem = {
   id: string;
@@ -801,6 +802,7 @@ export default function HomePage() {
             Workspace <span>/</span> <strong>{crumb}</strong>
           </div>
           <div className="topbar-right">
+            <ThemeToggle />
             <span className="privacy-pill">
               <span className="lock-icon">{Icons.lock()}</span>
               Local-first · API key stays on server

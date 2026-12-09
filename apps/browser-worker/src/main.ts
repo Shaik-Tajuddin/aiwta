@@ -529,6 +529,9 @@ async function processScan(scanId: string) {
 
 void ensureLocalDirectories()
   .then(() => {
+    const parsedConcurrency = Number(process.env.BROWSER_WORKER_CONCURRENCY || 1);
+    const concurrency =
+      Number.isFinite(parsedConcurrency) && parsedConcurrency > 0 ? parsedConcurrency : 1;
     const worker = new Worker(
       queueName,
       async (job) => {
@@ -538,11 +541,13 @@ void ensureLocalDirectories()
       },
       {
         connection: redisConnection(),
-        concurrency: Number(process.env.BROWSER_WORKER_CONCURRENCY || 1),
+        concurrency,
         lockDuration: Number(process.env.BROWSER_JOB_TIMEOUT_MS || 180000) + 30000,
       },
     );
-    worker.on('ready', () => log('Connected to Redis and listening for browser-inspection jobs.'));
+    worker.on('ready', () =>
+      log(`Connected to Redis and listening for browser-inspection jobs (concurrency=${concurrency}).`),
+    );
     worker.on('failed', (job, error) =>
       log(`Job ${job?.id ?? 'unknown'} failed: ${redactSensitiveText(error.message)}`),
     );

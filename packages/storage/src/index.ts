@@ -31,11 +31,19 @@ export function resolveInside(root: string, relative: string): string {
 }
 
 export async function ensureLocalDirectories(root = localRoot()): Promise<void> {
-  await Promise.all([
-    fs.mkdir(path.join(root, 'artifacts'), { recursive: true }),
-    fs.mkdir(path.join(root, 'projects'), { recursive: true }),
-    fs.mkdir(path.join(root, 'private'), { recursive: true }),
-  ]);
+  // 0777 so Docker Desktop bind mounts stay writable by container pwuser (uid 999)
+  // when the host process that created the dir maps to a different uid.
+  const dirs = ['artifacts', 'projects', 'private'].map((name) => path.join(root, name));
+  await Promise.all(dirs.map((dir) => fs.mkdir(dir, { recursive: true, mode: 0o777 })));
+  await Promise.all(
+    dirs.map(async (dir) => {
+      try {
+        await fs.chmod(dir, 0o777);
+      } catch {
+        // Windows host paths and some bind mounts ignore chmod; startup script applies ACLs.
+      }
+    }),
+  );
 }
 
 export async function writeArtifact(

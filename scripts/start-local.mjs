@@ -39,6 +39,7 @@ run('infra:up (postgres, redis, golden-site)', 'corepack', ['pnpm', 'infra:up'])
 run('db:generate', 'corepack', ['pnpm', 'db:generate']);
 run('db:migrate', 'corepack', ['pnpm', 'db:migrate']);
 run('db:seed', 'corepack', ['pnpm', 'db:seed']);
+run('ensure .local data dirs for Docker workers', 'node', ['scripts/ensure-local-data.mjs']);
 run('workers:up (browser-worker, test-runner)', 'corepack', ['pnpm', 'workers:up']);
 
 console.log('\n→ Starting web + API (http://localhost:3000)\n');

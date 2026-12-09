@@ -1,5 +1,7 @@
 # Shared image for browser-worker + test-runner.
 # Chromium + WebKit only (no Firefox) — keeps mobile-webkit, cuts official image bloat.
+# Layer order: manifests → install → package sources/build → app sources → browsers
+# so routine source edits do not reinstall node_modules.
 FROM node:22-bookworm
 
 WORKDIR /workspace
@@ -22,16 +24,26 @@ COPY apps/test-runner/package.json apps/test-runner/
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY apps/golden-site/package.json apps/golden-site/
-COPY packages packages
-COPY apps/browser-worker apps/browser-worker
-COPY apps/test-runner apps/test-runner
+COPY packages/ai-provider/package.json packages/ai-provider/
+COPY packages/code-generator/package.json packages/code-generator/
+COPY packages/contracts/package.json packages/contracts/
+COPY packages/database/package.json packages/database/
+COPY packages/scenario-engine/package.json packages/scenario-engine/
+COPY packages/security/package.json packages/security/
+COPY packages/storage/package.json packages/storage/
 
 RUN pnpm install --frozen-lockfile \
       --filter @aiwta/browser-worker... \
-      --filter @aiwta/test-runner... \
- && pnpm --filter @aiwta/database db:generate \
- && pnpm --recursive --filter './packages/**' run build \
- && pnpm --filter @aiwta/browser-worker exec playwright install --with-deps chromium webkit \
+      --filter @aiwta/test-runner...
+
+COPY packages packages
+RUN pnpm --filter @aiwta/database db:generate \
+ && pnpm --recursive --filter './packages/**' run build
+
+COPY apps/browser-worker apps/browser-worker
+COPY apps/test-runner apps/test-runner
+
+RUN pnpm --filter @aiwta/browser-worker exec playwright install --with-deps chromium webkit \
  && chown -R pwuser:pwuser /workspace /ms-playwright /home/pwuser
 
 USER pwuser

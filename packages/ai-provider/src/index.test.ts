@@ -7,7 +7,9 @@ import {
   composeScenarioPrompt,
   DEFAULT_SCENARIO_SYSTEM_PROMPT,
   pickAssistantText,
+  resolveReasoningEffort,
   resolveSystemPrompt,
+  summarizeProviderErrorBody,
   toSanitizedEvidence,
 } from './index';
 import type { PageObservation } from '@aiwta/contracts';
@@ -98,4 +100,24 @@ test('pickAssistantText prefers content and falls back to reasoning fields', () 
     () => pickAssistantText({ content: '' }),
     (error: unknown) => error instanceof AiProviderError && error.code === 'AI_OUTPUT_EMPTY',
   );
+});
+
+test('resolveReasoningEffort omits empty or explicit omit values', () => {
+  assert.equal(resolveReasoningEffort(undefined), undefined);
+  assert.equal(resolveReasoningEffort(''), undefined);
+  assert.equal(resolveReasoningEffort('  '), undefined);
+  assert.equal(resolveReasoningEffort('omit'), undefined);
+  assert.equal(resolveReasoningEffort('OMIT'), undefined);
+  assert.equal(resolveReasoningEffort('none'), 'none');
+  assert.equal(resolveReasoningEffort(' low '), 'low');
+});
+
+test('summarizeProviderErrorBody extracts provider message safely', () => {
+  assert.equal(
+    summarizeProviderErrorBody('{"error":{"message":"unsupported reasoning_effort"}}'),
+    'unsupported reasoning_effort',
+  );
+  assert.equal(summarizeProviderErrorBody('{"message":"bad request"}'), 'bad request');
+  assert.equal(summarizeProviderErrorBody('plain failure text'), 'plain failure text');
+  assert.equal(summarizeProviderErrorBody(''), '');
 });

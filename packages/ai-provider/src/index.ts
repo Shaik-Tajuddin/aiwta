@@ -46,6 +46,47 @@ export function resolveSystemPrompt(override?: string): string {
   return DEFAULT_SCENARIO_SYSTEM_PROMPT;
 }
 
+/** OpenAI-compatible only: omit unless set. Use `none` for Ollama Qwen3.5; `omit` forces off. */
+export function resolveReasoningEffort(
+  raw: string | undefined = process.env.AI_REASONING_EFFORT,
+): string | undefined {
+  const value = raw?.trim();
+  if (!value) return undefined;
+  if (value.toLowerCase() === 'omit') return undefined;
+  return value;
+}
+
+function providerStatusHint(status: number): string {
+  if (status === 401 || status === 403) return 'Check the API key and provider permissions.';
+  if (status === 404)
+    return 'Check that AI_BASE_URL is the API root and that the provider supports /chat/completions.';
+  if (status === 429) return 'The provider rate limit was reached; wait before retrying.';
+  return `Provider returned HTTP ${status}.`;
+}
+
+export function summarizeProviderErrorBody(bodyText: string): string {
+  const trimmed = bodyText.trim().slice(0, 400);
+  if (!trimmed) return '';
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      error?: { message?: unknown } | string;
+      message?: unknown;
+    };
+    const fromErrorObject =
+      parsed.error && typeof parsed.error === 'object' && parsed.error !== null
+        ? asNonEmptyText(parsed.error.message)
+        : undefined;
+    const fromErrorString =
+      typeof parsed.error === 'string' ? asNonEmptyText(parsed.error) : undefined;
+    const fromMessage = asNonEmptyText(parsed.message);
+    const message = fromErrorObject ?? fromErrorString ?? fromMessage;
+    if (message) return message.slice(0, 240);
+  } catch {
+    // non-JSON body; fall through
+  }
+  return trimmed.replace(/\s+/g, ' ').slice(0, 240);
+}
+
 export function composeScenarioPrompt(intent: string, baseSystemPrompt: string): string {
   const base = baseSystemPrompt.trim() || DEFAULT_SCENARIO_SYSTEM_PROMPT;
   const focus = redactSensitiveText(intent.trim()).slice(0, 3000);
@@ -221,24 +262,25 @@ export async function generateScenarios(
   });
   const endpoint = `${baseUrl}/chat/completions`;
   const timeoutMs = input.timeoutMs ?? Number(process.env.AI_REQUEST_TIMEOUT_MS || 60000);
-  // Qwen3.5 (and similar) auto-enable thinking on Ollama /v1; without this, content is often empty
-  // and the answer sits in message.reasoning. "none" turns thinking off so we get JSON in content.
-  const reasoningEffort = (process.env.AI_REASONING_EFFORT ?? 'none').trim() || 'none';
+  // Qwen3.5 on Ollama auto-thinks unless reasoning_effort is sent (e.g. "none").
+  // Do not send the field by default — many OpenAI-compatible proxies return HTTP 400 for it.
+  const reasoningEffort = resolveReasoningEffort();
+  const requestBody: Record<string, unknown> = {
+    model,
+    temperature: 0.1,
+    max_tokens: input.maxOutputTokens ?? Number(process.env.AI_MAX_OUTPUT_TOKENS || 3000),
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPayload },
+    ],
+  };
+  if (reasoningEffort) requestBody.reasoning_effort = reasoningEffort;
   let response: Response;
   try {
     response = await fetch(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model,
-        temperature: 0.1,
-        max_tokens: input.maxOutputTokens ?? Number(process.env.AI_MAX_OUTPUT_TOKENS || 3000),
-        reasoning_effort: reasoningEffort,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPayload },
-        ],
-      }),
+      body: JSON.stringify(requestBody),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
@@ -251,14 +293,10 @@ export async function generateScenarios(
   }
   if (!response.ok) {
     const status = response.status;
-    const hint =
-      status === 401 || status === 403
-        ? 'Check the API key and provider permissions.'
-        : status === 404
-          ? 'Check that AI_BASE_URL is the API root and that the provider supports /chat/completions.'
-          : status === 429
-            ? 'The provider rate limit was reached; wait before retrying.'
-            : `Provider returned HTTP ${status}.`;
+    const detail = summarizeProviderErrorBody(await response.text().catch(() => ''));
+    const hint = detail
+      ? `${providerStatusHint(status)} ${detail}`
+      : providerStatusHint(status);
     throw new AiProviderError('AI_PROVIDER_ERROR', `AI request failed. ${hint}`);
   }
   const body = (await response.json()) as {
