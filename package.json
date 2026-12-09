@@ -7,9 +7,9 @@
     "node": ">=20.9"
   },
   "scripts": {
-    "dev": "corepack pnpm --filter @aiwta/database db:generate && corepack pnpm build:packages && dotenv -e .env -- concurrently -k -n web,api \"corepack pnpm --filter @aiwta/web dev\" \"corepack pnpm --filter @aiwta/api start:dev\"",
-    "dev:web": "corepack pnpm build:packages && dotenv -e .env -- corepack pnpm --filter @aiwta/web dev",
-    "dev:api": "corepack pnpm --filter @aiwta/database db:generate && corepack pnpm build:packages && dotenv -e .env -- corepack pnpm --filter @aiwta/api start:dev",
+    "dev": "corepack pnpm --filter @aiwta/database db:generate && corepack pnpm build:packages && pnpm exec dotenv -e .env -- concurrently -k -n web,api \"corepack pnpm --filter @aiwta/web dev\" \"corepack pnpm --filter @aiwta/api start:dev\"",
+    "dev:web": "corepack pnpm build:packages && pnpm exec dotenv -e .env -- corepack pnpm --filter @aiwta/web dev",
+    "dev:api": "corepack pnpm --filter @aiwta/database db:generate && corepack pnpm build:packages && pnpm exec dotenv -e .env -- corepack pnpm --filter @aiwta/api start:dev",
     "build:packages": "corepack pnpm --recursive --filter \"./packages/**\" run build",
     "build": "corepack pnpm --filter @aiwta/database db:generate && corepack pnpm build:packages && corepack pnpm --recursive --filter \"./apps/*\" run build",
     "lint": "corepack pnpm --filter @aiwta/database db:generate && corepack pnpm build:packages && corepack pnpm --recursive --filter \"./packages/**\" run lint && corepack pnpm --recursive --filter \"./apps/*\" run lint",
@@ -20,8 +20,8 @@
     "workers:up": "docker compose --profile workers up -d --build browser-worker test-runner",
     "workers:down": "docker compose --profile workers stop browser-worker test-runner",
     "db:generate": "corepack pnpm --filter @aiwta/database db:generate",
-    "db:migrate": "dotenv -e .env -- corepack pnpm --filter @aiwta/database db:migrate",
-    "db:seed": "dotenv -e .env -- corepack pnpm --filter @aiwta/database db:seed",
+    "db:migrate": "pnpm exec dotenv -e .env -- corepack pnpm --filter @aiwta/database db:migrate",
+    "db:seed": "pnpm exec dotenv -e .env -- corepack pnpm --filter @aiwta/database db:seed",
     "docker:logs": "docker compose logs -f postgres redis browser-worker test-runner",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
