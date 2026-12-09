@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
 import { ScansService } from './scans.service';
 
 @Controller('scans')
@@ -42,5 +42,10 @@ export class ScansController {
   @Post(':scanId/cancel')
   cancel(@Param('scanId') scanId: string) {
     return this.scans.cancelScan(scanId);
+  }
+
+  @Delete(':scanId')
+  remove(@Param('scanId') scanId: string) {
+    return this.scans.deleteScan(scanId);
   }
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 type ScanListItem = {
   id: string;
@@ -39,6 +39,7 @@ type Observation = {
   title: string | null;
   screenshotArtifactId?: string;
   pageStatus: string;
+  viewport?: { width: number; height: number; isMobile: boolean };
   headings: Array<{ level: number; text: string }>;
   elements: Array<{ type: string; accessibleName?: string; label?: string }>;
   documentOverflow?: boolean;
@@ -71,6 +72,7 @@ type ScanDetail = {
   currentStage: string;
   errorMessage?: string | null;
   createdAt: string;
+  viewportProjectIds?: string[];
   observations: Observation[];
   scenarios: Scenario[];
   stageEvents: Array<{
@@ -180,32 +182,40 @@ export default function HomePage() {
     null,
   );
   const [apiReady, setApiReady] = useState(false);
+  const selectedIdRef = useRef<string | null>(null);
+  const didAutoSelectRef = useRef(false);
+  selectedIdRef.current = selectedId;
 
-  const refresh = useCallback(
-    async (id = selectedId) => {
-      try {
-        const [list, health] = await Promise.all([
-          api<ScanListItem[]>('/scans'),
-          api<{ status: string }>('/health'),
-        ]);
-        setScans(list);
-        setApiReady(health.status === 'ok');
-        if (id) setDetail(await api<ScanDetail>(`/scans/${id}`));
-        else if (list[0]) {
-          setSelectedId(list[0].id);
-          setDetail(await api<ScanDetail>(`/scans/${list[0].id}`));
-        }
-      } catch (error) {
-        setApiReady(false);
-        if (error instanceof Error && error.message !== 'Failed to fetch')
-          setNotice({ kind: 'error', text: error.message });
+  const refresh = useCallback(async (explicitId?: string | null) => {
+    try {
+      const [list, health] = await Promise.all([
+        api<ScanListItem[]>('/scans'),
+        api<{ status: string }>('/health'),
+      ]);
+      setScans(list);
+      setApiReady(health.status === 'ok');
+      const id = explicitId !== undefined ? explicitId : selectedIdRef.current;
+      if (id) {
+        selectedIdRef.current = id;
+        setSelectedId(id);
+        setDetail(await api<ScanDetail>(`/scans/${id}`));
+        return;
       }
-    },
-    [selectedId],
-  );
+      if (!didAutoSelectRef.current && list[0]) {
+        didAutoSelectRef.current = true;
+        selectedIdRef.current = list[0].id;
+        setSelectedId(list[0].id);
+        setDetail(await api<ScanDetail>(`/scans/${list[0].id}`));
+      }
+    } catch (error) {
+      setApiReady(false);
+      if (error instanceof Error && error.message !== 'Failed to fetch')
+        setNotice({ kind: 'error', text: error.message });
+    }
+  }, []);
 
   useEffect(() => {
-    void refresh(null);
+    void refresh();
     const timer = window.setInterval(() => {
       void refresh();
     }, 2500);
@@ -254,6 +264,8 @@ export default function HomePage() {
           viewportProjectIds: viewports,
         }),
       });
+      didAutoSelectRef.current = true;
+      selectedIdRef.current = created.scanId;
       setSelectedId(created.scanId);
       await refresh(created.scanId);
       setNotice({
@@ -271,6 +283,8 @@ export default function HomePage() {
   }
 
   async function chooseScan(id: string) {
+    didAutoSelectRef.current = true;
+    selectedIdRef.current = id;
     setSelectedId(id);
     try {
       setDetail(await api<ScanDetail>(`/scans/${id}`));
@@ -279,6 +293,48 @@ export default function HomePage() {
         kind: 'error',
         text: error instanceof Error ? error.message : 'Could not load scan.',
       });
+    }
+  }
+
+  function startNewScanForm() {
+    didAutoSelectRef.current = true;
+    selectedIdRef.current = null;
+    setSelectedId(null);
+    setDetail(null);
+  }
+
+  async function rescanFailed() {
+    if (!detail || detail.status !== 'FAILED') return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const created = await api<{ scanId: string }>('/scans', {
+        method: 'POST',
+        body: JSON.stringify({
+          url: detail.url,
+          requirements: detail.requirements || '',
+          authorizedToTest: true,
+          viewportProjectIds:
+            detail.viewportProjectIds && detail.viewportProjectIds.length
+              ? detail.viewportProjectIds
+              : viewports,
+        }),
+      });
+      didAutoSelectRef.current = true;
+      selectedIdRef.current = created.scanId;
+      setSelectedId(created.scanId);
+      await refresh(created.scanId);
+      setNotice({
+        kind: 'success',
+        text: 'Re-scan queued with the same URL and browser profiles.',
+      });
+    } catch (error) {
+      setNotice({
+        kind: 'error',
+        text: error instanceof Error ? error.message : 'Could not re-scan.',
+      });
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -422,6 +478,40 @@ export default function HomePage() {
     }
   }
 
+  async function deleteScan(scanId: string) {
+    if (
+      !window.confirm(
+        'Delete this scan and its evidence, projects, and reports? This cannot be undone.',
+      )
+    )
+      return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      await api(`/scans/${scanId}`, { method: 'DELETE' });
+      const wasSelected = selectedIdRef.current === scanId;
+      if (wasSelected) {
+        didAutoSelectRef.current = true;
+        selectedIdRef.current = null;
+        setSelectedId(null);
+        setDetail(null);
+      }
+      const list = await api<ScanListItem[]>('/scans');
+      setScans(list);
+      if (wasSelected && list[0]) {
+        await chooseScan(list[0].id);
+      }
+      setNotice({ kind: 'success', text: 'Scan deleted.' });
+    } catch (error) {
+      setNotice({
+        kind: 'error',
+        text: error instanceof Error ? error.message : 'Could not delete scan.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function toggleViewport(id: string) {
     setViewports((current) =>
       current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
@@ -444,10 +534,18 @@ export default function HomePage() {
           </div>
         </div>
         <div className="nav-label">WORKSPACE</div>
-        <button className="side-link active">
+        <button
+          className={`side-link ${detail ? 'active' : ''}`}
+          onClick={() => {
+            if (scans[0]) void chooseScan(scans[0].id);
+          }}
+        >
           <span className="side-icon">▦</span>Overview
         </button>
-        <button className="side-link" onClick={() => setSelectedId(null)}>
+        <button
+          className={`side-link ${!detail ? 'active' : ''}`}
+          onClick={startNewScanForm}
+        >
           <span className="side-icon">＋</span>New scan
         </button>
         <div className="nav-label recent-label">
@@ -458,19 +556,36 @@ export default function HomePage() {
             <div className="empty-side">Your completed and active scans will show here.</div>
           )}
           {scans.map((scan) => (
-            <button
+            <div
               key={scan.id}
               className={`scan-list-item ${selectedId === scan.id ? 'selected' : ''}`}
-              onClick={() => void chooseScan(scan.id)}
             >
-              <span className={`tiny-dot ${statusTone(scan.status)}`} />
-              <span className="scan-list-copy">
-                <strong>{scan.url.replace(/^https?:\/\//, '').slice(0, 25)}</strong>
-                <small>
-                  {stageLabel(scan.status)} · {timeAgo(scan.createdAt)}
-                </small>
-              </span>
-            </button>
+              <button
+                type="button"
+                className="scan-list-select"
+                onClick={() => void chooseScan(scan.id)}
+              >
+                <span className={`tiny-dot ${statusTone(scan.status)}`} />
+                <span className="scan-list-copy">
+                  <strong>{scan.url.replace(/^https?:\/\//, '').slice(0, 25)}</strong>
+                  <small>
+                    {stageLabel(scan.status)} · {timeAgo(scan.createdAt)}
+                  </small>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="scan-list-delete"
+                aria-label={`Delete scan ${scan.url}`}
+                disabled={busy}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void deleteScan(scan.id);
+                }}
+              >
+                ×
+              </button>
+            </div>
           ))}
         </div>
         <div className="sidebar-bottom">
@@ -537,107 +652,109 @@ export default function HomePage() {
             </div>
           )}
 
-          <div className="work-grid">
-            <section className="card scan-form-card">
-              <div className="card-heading">
-                <div>
-                  <p className="eyebrow">START A NEW RUN</p>
-                  <h2>Inspect a webpage</h2>
+          <div className={`work-grid ${detail ? 'viewing-scan' : ''}`}>
+            {!detail && (
+              <section className="card scan-form-card">
+                <div className="card-heading">
+                  <div>
+                    <p className="eyebrow">START A NEW RUN</p>
+                    <h2>Inspect a webpage</h2>
+                  </div>
+                  <span className="step-number">01</span>
                 </div>
-                <span className="step-number">01</span>
-              </div>
-              <form onSubmit={submitScan}>
-                <label className="field-label" htmlFor="target-url">
-                  Target URL <span className="required">Required</span>
-                </label>
-                <div className="url-field">
-                  <span className="url-prefix">↗</span>
-                  <input
-                    id="target-url"
-                    type="url"
-                    required
-                    value={url}
-                    onChange={(event) => setUrl(event.target.value)}
-                    placeholder="https://staging.example.com/page"
-                  />
-                  <button
-                    type="button"
-                    className="fixture-btn"
-                    onClick={() => setUrl('http://golden-site:8080')}
-                    title="Use the built-in fixture"
-                  >
-                    Use fixture
-                  </button>
-                </div>
-                <p className="field-hint">
-                  Use a public test/staging page you control. Private and localhost targets are
-                  blocked unless explicitly allowlisted.
-                </p>
-                <label className="field-label" htmlFor="requirements">
-                  What should this page do? <span className="optional">Optional</span>
-                </label>
-                <textarea
-                  id="requirements"
-                  value={requirements}
-                  onChange={(event) => setRequirements(event.target.value)}
-                  maxLength={3000}
-                  placeholder="Add an acceptance criterion only if you know the expected behavior. Example: “Selecting a size updates the visible size label.”"
-                  rows={3}
-                />
-                <div className="field-hint right-align">
-                  {requirements.length}/3000 · Avoid secrets or customer data.
-                </div>
-                <div className="field-label viewport-label">
-                  Browser profiles <span className="optional">Desktop + mobile</span>
-                </div>
-                <div className="viewport-options">
-                  {(
-                    [
-                      ['desktop-chromium', 'Desktop', 'Chromium · 1440 × 900', '▣'],
-                      ['mobile-chromium', 'Mobile Android', 'Chromium · Pixel emulation', '▯'],
-                      ['mobile-webkit', 'Mobile iOS', 'WebKit · iPhone emulation', '▯'],
-                    ] as const
-                  ).map(([id, label, sub, icon]) => (
+                <form onSubmit={submitScan}>
+                  <label className="field-label" htmlFor="target-url">
+                    Target URL <span className="required">Required</span>
+                  </label>
+                  <div className="url-field">
+                    <span className="url-prefix">↗</span>
+                    <input
+                      id="target-url"
+                      type="url"
+                      required
+                      value={url}
+                      onChange={(event) => setUrl(event.target.value)}
+                      placeholder="https://staging.example.com/page"
+                    />
                     <button
-                      key={id}
                       type="button"
-                      className={`viewport-chip ${viewports.includes(id) ? 'checked' : ''}`}
-                      onClick={() => toggleViewport(id)}
+                      className="fixture-btn"
+                      onClick={() => setUrl('http://golden-site:8080')}
+                      title="Use the built-in fixture"
                     >
-                      <span className="device-icon">{icon}</span>
-                      <span>
-                        <strong>{label}</strong>
-                        <small>{sub}</small>
-                      </span>
-                      <span className="checkmark">{viewports.includes(id) ? '✓' : ''}</span>
+                      Use fixture
                     </button>
-                  ))}
-                </div>
-                <label className="authorize-check">
-                  <input
-                    type="checkbox"
-                    checked={authorized}
-                    onChange={(event) => setAuthorized(event.target.checked)}
+                  </div>
+                  <p className="field-hint">
+                    Use a public test/staging page you control. Private and localhost targets are
+                    blocked unless explicitly allowlisted.
+                  </p>
+                  <label className="field-label" htmlFor="requirements">
+                    What should this page do? <span className="optional">Optional</span>
+                  </label>
+                  <textarea
+                    id="requirements"
+                    value={requirements}
+                    onChange={(event) => setRequirements(event.target.value)}
+                    maxLength={3000}
+                    placeholder="Add an acceptance criterion only if you know the expected behavior. Example: “Selecting a size updates the visible size label.”"
+                    rows={3}
                   />
-                  <span>
-                    I own or am authorized to test this target. I will not submit forms or trigger
-                    external actions.
-                  </span>
-                </label>
-                <button
-                  className="primary-button full-width"
-                  type="submit"
-                  disabled={busy || !apiReady}
-                >
-                  <span>{busy ? 'Queueing scan…' : 'Start page inspection'}</span>
-                  <span className="button-arrow">→</span>
-                </button>
-                <div className="form-footnote">
-                  <span className="spark">✦</span> Page text is treated as untrusted evidence; AI
-                  cannot execute actions.
-                </div>
-              </form>
-            </section>
+                  <div className="field-hint right-align">
+                    {requirements.length}/3000 · Avoid secrets or customer data.
+                  </div>
+                  <div className="field-label viewport-label">
+                    Browser profiles <span className="optional">Desktop + mobile</span>
+                  </div>
+                  <div className="viewport-options">
+                    {(
+                      [
+                        ['desktop-chromium', 'Desktop', 'Chromium · 1440 × 900', '▣'],
+                        ['mobile-chromium', 'Mobile Android', 'Chromium · Pixel emulation', '▯'],
+                        ['mobile-webkit', 'Mobile iOS', 'WebKit · iPhone emulation', '▯'],
+                      ] as const
+                    ).map(([id, label, sub, icon]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`viewport-chip ${viewports.includes(id) ? 'checked' : ''}`}
+                        onClick={() => toggleViewport(id)}
+                      >
+                        <span className="device-icon">{icon}</span>
+                        <span>
+                          <strong>{label}</strong>
+                          <small>{sub}</small>
+                        </span>
+                        <span className="checkmark">{viewports.includes(id) ? '✓' : ''}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <label className="authorize-check">
+                    <input
+                      type="checkbox"
+                      checked={authorized}
+                      onChange={(event) => setAuthorized(event.target.checked)}
+                    />
+                    <span>
+                      I own or am authorized to test this target. I will not submit forms or trigger
+                      external actions.
+                    </span>
+                  </label>
+                  <button
+                    className="primary-button full-width"
+                    type="submit"
+                    disabled={busy || !apiReady}
+                  >
+                    <span>{busy ? 'Queueing scan…' : 'Start page inspection'}</span>
+                    <span className="button-arrow">→</span>
+                  </button>
+                  <div className="form-footnote">
+                    <span className="spark">✦</span> Page text is treated as untrusted evidence; AI
+                    cannot execute actions.
+                  </div>
+                </form>
+              </section>
+            )}
 
             <section className="card run-card">
               <div className="card-heading">
@@ -749,11 +866,33 @@ export default function HomePage() {
                       <p>{detail.errorMessage}</p>
                     </div>
                   )}
-                  {scanIsActive && (
-                    <button className="text-button cancel-button" onClick={() => void cancelScan()}>
-                      Cancel scan
+                  <div className="run-actions">
+                    {scanIsActive && (
+                      <button
+                        className="text-button cancel-button"
+                        onClick={() => void cancelScan()}
+                      >
+                        Cancel scan
+                      </button>
+                    )}
+                    {detail.status === 'FAILED' && (
+                      <button
+                        className="primary-button"
+                        disabled={busy || !apiReady}
+                        onClick={() => void rescanFailed()}
+                      >
+                        {busy ? 'Queueing re-scan…' : 'Re-scan this page'}
+                        <span className="button-arrow">→</span>
+                      </button>
+                    )}
+                    <button
+                      className="text-button delete-button"
+                      disabled={busy || !apiReady}
+                      onClick={() => void deleteScan(detail.id)}
+                    >
+                      Delete scan
                     </button>
-                  )}
+                  </div>
                 </>
               )}
             </section>
@@ -795,18 +934,22 @@ export default function HomePage() {
                           </span>
                         </div>
                         {observation.screenshotArtifactId ? (
-                          <a
-                            className="screenshot-frame"
-                            href={`/api/v1/artifacts/${observation.screenshotArtifactId}/download`}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            <img
-                              src={`/api/v1/artifacts/${observation.screenshotArtifactId}/download`}
-                              alt={`Screenshot for ${observation.viewportProjectId}`}
-                            />
-                            <span>Open screenshot ↗</span>
-                          </a>
+                          <div className="screenshot-block">
+                            <div className="screenshot-frame">
+                              <img
+                                src={`/api/v1/artifacts/${observation.screenshotArtifactId}/download`}
+                                alt={`Full-page screenshot for ${observation.viewportProjectId}`}
+                              />
+                            </div>
+                            <a
+                              className="screenshot-open"
+                              href={`/api/v1/artifacts/${observation.screenshotArtifactId}/download`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Open full screenshot ↗
+                            </a>
+                          </div>
                         ) : (
                           <div className="screenshot-placeholder">
                             <span>▧</span>
@@ -815,8 +958,13 @@ export default function HomePage() {
                         )}
                         <h3>{observation.title || 'Page title unavailable'}</h3>
                         <div className="observation-meta">
-                          <span>{observation.headings.length} headings</span>
-                          <span>{observation.elements.length} controls</span>
+                          {observation.viewport && (
+                            <span>
+                              {observation.viewport.width}×{observation.viewport.height} viewport
+                            </span>
+                          )}
+                          <span>{(observation.headings ?? []).length} headings</span>
+                          <span>{(observation.elements ?? []).length} controls</span>
                           {observation.documentOverflow && (
                             <span className="warning-tag">Possible overflow</span>
                           )}

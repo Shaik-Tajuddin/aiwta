@@ -30,9 +30,13 @@ export class ArtifactsController {
             : extension === '.zip'
               ? 'application/zip'
               : 'text/plain; charset=utf-8';
+    // shortcut: read into memory; upgrade to streaming if artifacts grow large.
+    // Express sendFile fails on Windows paths that contain spaces (this repo lives under one).
+    const bytes = await fs.readFile(absolutePath);
     response.setHeader('Content-Type', contentType);
+    response.setHeader('Content-Length', String(bytes.length));
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'private, no-store');
-    response.sendFile(absolutePath);
+    response.end(bytes);
   }
 }

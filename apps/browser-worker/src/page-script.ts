@@ -90,8 +90,8 @@ export const extractPageExpression = `(() => {
         )
           .replace(/\\s+/g, ' ')
           .trim()
-          .slice(0, 300),
-        label: labels.replace(/\\s+/g, ' ').trim().slice(0, 300),
+          .slice(0, 200),
+        label: labels.replace(/\\s+/g, ' ').trim().slice(0, 200),
         href: tag === 'a' ? element.href : undefined,
         inputType: tag === 'input' ? node.type : undefined,
         visible: visible(element),

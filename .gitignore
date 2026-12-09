@@ -18,3 +18,5 @@ Thumbs.db
 *.zip
 *.trace
 *.tsbuildinfo
+# Playwright CLI output (may contain credentials)
+.playwright-cli/

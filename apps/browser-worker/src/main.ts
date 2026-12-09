@@ -113,24 +113,24 @@ async function collectObservation(input: {
     pageStatus: input.pageStatus,
     headings: extracted.headings.map((heading) => ({
       level: heading.level,
-      text: redactSensitiveText(heading.text),
+      text: redactSensitiveText(heading.text).slice(0, 300),
       evidenceId: `${viewportProjectId}-heading-${heading.index}`,
     })),
     landmarks: extracted.landmarks.map((item) => ({
       role: item.role,
-      ...(item.label ? { label: redactSensitiveText(item.label) } : {}),
+      ...(item.label ? { label: redactSensitiveText(item.label).slice(0, 200) } : {}),
       evidenceId: `${viewportProjectId}-landmark-${item.index}`,
     })),
     elements: extracted.controls.map((element) => ({
       id: `${viewportProjectId}-element-${element.index}`,
-      type: element.type,
+      type: element.type as PageObservation['elements'][number]['type'],
       ...(element.role ? { role: element.role } : {}),
       ...(element.accessibleName
-        ? { accessibleName: redactSensitiveText(element.accessibleName) }
+        ? { accessibleName: redactSensitiveText(element.accessibleName).slice(0, 200) }
         : {}),
-      ...(element.label ? { label: redactSensitiveText(element.label) } : {}),
+      ...(element.label ? { label: redactSensitiveText(element.label).slice(0, 200) } : {}),
       ...(element.href ? { href: safeHref(element.href, requestedUrl) } : {}),
-      ...(element.inputType ? { inputType: element.inputType } : {}),
+      ...(element.inputType ? { inputType: element.inputType.slice(0, 30) } : {}),
       visible: element.visible,
       enabled: element.enabled,
       ...(typeof element.required === 'boolean' ? { required: element.required } : {}),

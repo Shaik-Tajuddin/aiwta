@@ -7,11 +7,13 @@ import {
   PageObservationSchema,
   ReviewScenarioSchema,
   TestScenarioSchema,
+  viewportProjectIds as knownViewportProjectIds,
   type TestScenario,
+  type ViewportProjectId,
 } from '@aiwta/contracts';
 import { prisma } from '@aiwta/database';
 import { validateTargetUrl, normalizeUrlForDisplay, TargetPolicyError } from '@aiwta/security';
-import { artifactPath, localRoot } from '@aiwta/storage';
+import { artifactPath, removeScanFiles } from '@aiwta/storage';
 import { generateProject as createProjectFiles, zipProject } from '@aiwta/code-generator';
 import { validateGeneratedScenarios } from '@aiwta/scenario-engine';
 import { QueueService } from './queue.service';
@@ -134,6 +136,10 @@ export class ScansService {
       },
     });
     if (!scan) throw new NotFoundException({ code: 'SCAN_NOT_FOUND', message: 'Scan not found.' });
+    const config = scan.config as { viewportProjectIds?: string[] } | null;
+    const selectedViewports = (config?.viewportProjectIds ?? []).filter((id): id is ViewportProjectId =>
+      knownViewportProjectIds.includes(id as ViewportProjectId),
+    );
     return {
       id: scan.id,
       url: scan.displayUrl,
@@ -144,6 +150,9 @@ export class ScansService {
       errorMessage: scan.errorMessage,
       createdAt: scan.createdAt.toISOString(),
       updatedAt: scan.updatedAt.toISOString(),
+      viewportProjectIds: selectedViewports.length
+        ? selectedViewports
+        : (['desktop-chromium', 'mobile-chromium'] satisfies ViewportProjectId[]),
       observations: scan.observations.map((item) => item.pageModel),
       scenarios: scan.scenarios.map((item) => ({
         id: item.id,
@@ -479,6 +488,21 @@ export class ScansService {
     });
     await this.stage(scanId, 'CANCELLED', 'INFO', 'Scan cancellation requested.');
     return { id: scanId, status: 'CANCELLED' };
+  }
+
+  async deleteScan(scanId: string) {
+    const scan = await this.assertScan(scanId);
+    const projects = await prisma.generatedProject.findMany({
+      where: { scanId },
+      select: { id: true },
+    });
+    await this.queues.removeScan(scanId).catch(() => undefined);
+    await prisma.scan.delete({ where: { id: scan.id } });
+    await removeScanFiles(
+      scanId,
+      projects.map((project) => project.id),
+    );
+    return { id: scanId, deleted: true };
   }
 
   private async assertScan(scanId: string) {

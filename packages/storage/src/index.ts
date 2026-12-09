@@ -73,3 +73,16 @@ export function projectPath(projectId: string): string {
   if (!/^[a-zA-Z0-9_-]+$/.test(projectId)) throw new Error('Invalid project id.');
   return resolveInside(path.join(localRoot(), 'projects'), projectId);
 }
+
+export async function removeScanFiles(
+  scanId: string,
+  projectIds: string[] = [],
+): Promise<void> {
+  if (!/^[a-zA-Z0-9_-]+$/.test(scanId)) throw new Error('Invalid scan id.');
+  const artifactDir = resolveInside(path.join(localRoot(), 'artifacts'), scanId);
+  await fs.rm(artifactDir, { recursive: true, force: true });
+  for (const projectId of projectIds) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(projectId)) continue;
+    await fs.rm(projectPath(projectId), { recursive: true, force: true });
+  }
+}
