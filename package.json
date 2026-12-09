@@ -7,6 +7,7 @@
     "node": ">=20.9"
   },
   "scripts": {
+    "start": "node scripts/start-local.mjs",
     "dev": "corepack pnpm --filter @aiwta/database db:generate && corepack pnpm build:packages && pnpm exec dotenv -e .env -- concurrently -k -n web,api \"corepack pnpm --filter @aiwta/web dev\" \"corepack pnpm --filter @aiwta/api start:dev\"",
     "dev:web": "corepack pnpm build:packages && pnpm exec dotenv -e .env -- corepack pnpm --filter @aiwta/web dev",
     "dev:api": "corepack pnpm --filter @aiwta/database db:generate && corepack pnpm build:packages && pnpm exec dotenv -e .env -- corepack pnpm --filter @aiwta/api start:dev",

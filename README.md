@@ -48,6 +48,10 @@ Edit `.env` before starting services:
 Start the local infrastructure and prepare the database:
 
 ```powershell
+# One-shot: .env (if missing) → infra → migrate/seed → workers → web+API
+corepack pnpm start
+
+# Or the same steps individually:
 corepack pnpm infra:up
 corepack pnpm db:generate
 corepack pnpm db:migrate
@@ -113,6 +117,8 @@ A clean-room ZIP run, report download, and repair rerun are separate acceptance 
 ## Useful commands
 
 ```powershell
+corepack pnpm start                   # Full local bootstrap + web/API
+corepack pnpm dev                     # Web + API only (infra/workers already up)
 corepack pnpm dev:web                 # Dashboard only
 corepack pnpm dev:api                 # API only; requires PostgreSQL and Redis
 corepack pnpm infra:up                # PostgreSQL, Redis, and golden fixture

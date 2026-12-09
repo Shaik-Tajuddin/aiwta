@@ -31,6 +31,14 @@ Skill entrypoints are `.agents/skills/<skill-name>/SKILL.md`. Open that file fir
 
 ## Local commands (PowerShell)
 
+One-shot (creates `.env` from example if missing, then infra → migrate/seed → workers → web+API):
+
+```powershell
+corepack pnpm start
+```
+
+Or step by step:
+
 ```powershell
 corepack pnpm infra:up
 corepack pnpm db:generate
