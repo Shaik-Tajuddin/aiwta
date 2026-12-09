@@ -40,6 +40,7 @@ export const CreateScanSchema = z
         }
       }, 'Enter an absolute HTTP or HTTPS URL without embedded credentials.'),
     requirements: z.string().trim().max(3000).optional().default(''),
+    scenarioPrompt: z.string().trim().max(8000).optional().default(''),
     authorizedToTest: z.literal(true, {
       errorMap: () => ({ message: 'Confirm you own or are authorized to test this target.' }),
     }),
@@ -51,6 +52,13 @@ export const CreateScanSchema = z
   })
   .strict();
 export type CreateScanInput = z.infer<typeof CreateScanSchema>;
+
+export const ComposePromptSchema = z
+  .object({
+    intent: z.string().trim().max(3000).optional().default(''),
+  })
+  .strict();
+export type ComposePromptInput = z.infer<typeof ComposePromptSchema>;
 
 export const EvidenceClassSchema = z.enum([
   'observed',

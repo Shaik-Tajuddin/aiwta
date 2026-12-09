@@ -74,10 +74,7 @@ export function projectPath(projectId: string): string {
   return resolveInside(path.join(localRoot(), 'projects'), projectId);
 }
 
-export async function removeScanFiles(
-  scanId: string,
-  projectIds: string[] = [],
-): Promise<void> {
+export async function removeScanFiles(scanId: string, projectIds: string[] = []): Promise<void> {
   if (!/^[a-zA-Z0-9_-]+$/.test(scanId)) throw new Error('Invalid scan id.');
   const artifactDir = resolveInside(path.join(localRoot(), 'artifacts'), scanId);
   await fs.rm(artifactDir, { recursive: true, force: true });

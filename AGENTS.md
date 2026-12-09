@@ -6,18 +6,18 @@ This repo is a local-first MVP for inspecting one authorized webpage at a time, 
 
 Before implementing, debugging, reviewing, or changing browser/test workflows, **read and follow the relevant skill** under `.agents/skills/`. Skills encode preferred workflows; do not improvise past them when a matching skill exists.
 
-| When you are… | Prefer this skill |
-| --- | --- |
-| Starting any non-trivial task | `using-agent-skills` |
-| Unsure which skill applies | `find-skills` |
-| Automating or inspecting a browser | `playwright-cli`, `agent-browser`, `browser-testing-with-devtools` |
-| Writing or fixing tests | `test-driven-development` |
-| Changing APIs or package boundaries | `api-and-interface-design` |
-| Building or adjusting UI | `frontend-ui-engineering` |
+| When you are…                           | Prefer this skill                                                                      |
+| --------------------------------------- | -------------------------------------------------------------------------------------- |
+| Starting any non-trivial task           | `using-agent-skills`                                                                   |
+| Unsure which skill applies              | `find-skills`                                                                          |
+| Automating or inspecting a browser      | `playwright-cli`, `agent-browser`, `browser-testing-with-devtools`                     |
+| Writing or fixing tests                 | `test-driven-development`                                                              |
+| Changing APIs or package boundaries     | `api-and-interface-design`                                                             |
+| Building or adjusting UI                | `frontend-ui-engineering`                                                              |
 | Planning a feature or multi-file change | `planning-and-task-breakdown`, `incremental-implementation`, `spec-driven-development` |
-| Something broke | `debugging-and-error-recovery` |
-| Reviewing code | `code-review-and-quality`, `security-and-hardening` |
-| Committing or branching | `git-workflow-and-versioning` |
+| Something broke                         | `debugging-and-error-recovery`                                                         |
+| Reviewing code                          | `code-review-and-quality`, `security-and-hardening`                                    |
+| Committing or branching                 | `git-workflow-and-versioning`                                                          |
 
 Skill entrypoints are `.agents/skills/<skill-name>/SKILL.md`. Open that file first, then any linked references.
 
@@ -40,4 +40,4 @@ corepack pnpm workers:up
 corepack pnpm dev
 ```
 
-Dashboard: http://localhost:3000 — golden fixture via **Use fixture** / http://localhost:3010.
+Landing: http://localhost:3000 — workspace: http://localhost:3000/workspace — golden fixture via **Use fixture** / http://localhost:3010.

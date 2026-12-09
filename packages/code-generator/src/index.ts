@@ -5,7 +5,7 @@ import archiver from 'archiver';
 import { TestScenarioSchema, type TestScenario, type ViewportProjectId } from '@aiwta/contracts';
 import { localRoot, projectPath, resolveInside } from '@aiwta/storage';
 
-export const GENERATOR_VERSION = '0.1.0';
+export const GENERATOR_VERSION = '0.1.1';
 
 function safeProjectName(value: string): string {
   return (
@@ -158,7 +158,8 @@ function projectFiles(projectName: string, scenarios: TestScenario[]): Record<st
     'playwright.config.ts': generatedConfig(),
     'tests/fixtures.ts': generatedFixtures(),
     'tests/generated.spec.ts': generatedSpec(),
-    'scenarios.json': scenarioSource(checked) + '\n',
+    // Spec imports ./scenarios.json; keep the JSON beside the test file.
+    'tests/scenarios.json': scenarioSource(checked) + '\n',
     '.env.example': 'BASE_URL=\nDEV_TARGET_ALLOWLIST=\n',
     '.gitignore':
       'node_modules/\n.env\nplaywright/.auth/\nplaywright-report/\ntest-results/\nreports/\n',

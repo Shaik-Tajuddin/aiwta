@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { extractPageExpression, type ExtractedPage } from './page-script';
+import {
+  extractPageExpression,
+  prepareFullPageExpression,
+  type ExtractedPage,
+} from './page-script';
 
 type FakeElement = {
   tagName: string;
@@ -57,6 +61,13 @@ test('page expression is source text, so tsx cannot inject the Node-only __name 
   assert.equal(extractPageExpression.includes('__name'), false);
   assert.match(extractPageExpression, /^\(\(\) => \{/);
   assert.match(extractPageExpression, /\}\)\(\)$/);
+});
+
+test('full-page prepare expression is source text without the Node-only __name helper', () => {
+  assert.equal(prepareFullPageExpression.includes('__name'), false);
+  assert.match(prepareFullPageExpression, /^\(async \(\) => \{/);
+  assert.match(prepareFullPageExpression, /\}\)\(\)$/);
+  assert.match(prepareFullPageExpression, /overflow/);
 });
 
 test('a real nested function is rewritten with __name under tsx', () => {

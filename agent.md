@@ -8,22 +8,22 @@ See **[AGENTS.md](./AGENTS.md)** for project context and skill usage.
 
 ### Project skills (`.agents/skills/`)
 
-| Skill | Use when |
-| --- | --- |
-| `find-skills` | Unsure which skill applies — discover and install more |
-| `using-agent-skills` | Starting any non-trivial engineering task |
-| `aiwta-project` | Working in this monorepo (scans, workers, API, dashboard) |
-| `playwright-cli` | Browser automation / Playwright CLI workflows |
-| `agent-browser` | Navigating pages, forms, screenshots, scraping, QA in a real browser |
-| `browser-testing-with-devtools` | Debugging browser behavior with DevTools |
-| `test-driven-development` | Writing or fixing tests |
-| `frontend-ui-engineering` | Building or adjusting UI |
-| `api-and-interface-design` | API / package boundary changes |
-| `incremental-implementation` | Multi-file feature work |
-| `debugging-and-error-recovery` | Something broke |
-| `code-review-and-quality` | Reviewing code |
-| `security-and-hardening` | Security-sensitive changes |
-| `git-workflow-and-versioning` | Committing or branching |
+| Skill                           | Use when                                                             |
+| ------------------------------- | -------------------------------------------------------------------- |
+| `find-skills`                   | Unsure which skill applies — discover and install more               |
+| `using-agent-skills`            | Starting any non-trivial engineering task                            |
+| `aiwta-project`                 | Working in this monorepo (scans, workers, API, dashboard)            |
+| `playwright-cli`                | Browser automation / Playwright CLI workflows                        |
+| `agent-browser`                 | Navigating pages, forms, screenshots, scraping, QA in a real browser |
+| `browser-testing-with-devtools` | Debugging browser behavior with DevTools                             |
+| `test-driven-development`       | Writing or fixing tests                                              |
+| `frontend-ui-engineering`       | Building or adjusting UI                                             |
+| `api-and-interface-design`      | API / package boundary changes                                       |
+| `incremental-implementation`    | Multi-file feature work                                              |
+| `debugging-and-error-recovery`  | Something broke                                                      |
+| `code-review-and-quality`       | Reviewing code                                                       |
+| `security-and-hardening`        | Security-sensitive changes                                           |
+| `git-workflow-and-versioning`   | Committing or branching                                              |
 
 Entrypoint: `.agents/skills/<skill-name>/SKILL.md`
 
@@ -31,15 +31,15 @@ Entrypoint: `.agents/skills/<skill-name>/SKILL.md`
 
 Installed via `uipro init --ai cursor --global`. Use for design and frontend visual work:
 
-| Skill | Use when |
-| --- | --- |
-| `ui-ux-pro-max` | UI/UX design systems, layouts, product UI patterns |
-| `design` | Design routing, logos, icons, CIP-style deliverables |
-| `design-system` | Tokens, components, design-system structure |
-| `ui-styling` | Styling, visual polish, CSS/Tailwind presentation |
-| `brand` | Brand guidelines, voice, color, typography |
-| `banner-design` | Marketing/banner creative sizes and styles |
-| `slides` | Slide / presentation layouts |
+| Skill           | Use when                                             |
+| --------------- | ---------------------------------------------------- |
+| `ui-ux-pro-max` | UI/UX design systems, layouts, product UI patterns   |
+| `design`        | Design routing, logos, icons, CIP-style deliverables |
+| `design-system` | Tokens, components, design-system structure          |
+| `ui-styling`    | Styling, visual polish, CSS/Tailwind presentation    |
+| `brand`         | Brand guidelines, voice, color, typography           |
+| `banner-design` | Marketing/banner creative sizes and styles           |
+| `slides`        | Slide / presentation layouts                         |
 
 Entrypoint: `~/.cursor/skills/<skill-name>/SKILL.md` (Windows: `%USERPROFILE%\.cursor\skills\`)
 

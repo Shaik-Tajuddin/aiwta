@@ -21,7 +21,12 @@ import { generateScenarios } from '@aiwta/ai-provider';
 import { validateGeneratedScenarios } from '@aiwta/scenario-engine';
 import { validateTargetUrl, TargetPolicyError } from '@aiwta/security';
 import { ensureLocalDirectories, writeArtifact } from '@aiwta/storage';
-import { extractPageExpression, type ExtractedPage } from './page-script';
+import {
+  extractPageExpression,
+  prepareFullPageExpression,
+  type ExtractedPage,
+  type FullPageMetrics,
+} from './page-script';
 
 const queueName = 'browser-inspection';
 const log = (message: string, context?: string) =>
@@ -93,8 +98,16 @@ async function collectObservation(input: {
   const { page, scanId, requestedUrl, viewportProjectId } = input;
   const extracted = await page.evaluate<ExtractedPage>(extractPageExpression);
 
+  // Observe first, then unlock overflow / scroll so the screenshot includes clipped sections.
+  const pageSize = await page
+    .evaluate<FullPageMetrics>(prepareFullPageExpression)
+    .catch(() => ({ width: input.viewport.width, height: input.viewport.height }));
+  const captureHeight = Math.min(Math.max(pageSize.height, input.viewport.height, 1), 16000);
+  await page
+    .setViewportSize({ width: input.viewport.width, height: captureHeight })
+    .catch(() => undefined);
   const screenshot = await page
-    .screenshot({ fullPage: true, animations: 'disabled', timeout: 12000 })
+    .screenshot({ fullPage: true, animations: 'disabled', timeout: 20000 })
     .catch(() => undefined);
   const screenshotArtifact = screenshot
     ? await writeArtifact(scanId, `screenshot-${viewportProjectId}`, '.png', screenshot)
@@ -417,7 +430,14 @@ async function processScan(scanId: string) {
       'Generating conservative scenarios from sanitized observation evidence.',
     );
     const started = Date.now();
-    const aiResult = await generateScenarios({ observations, requirements: scan.requirements });
+    const scanConfig = scan.config as { scenarioPrompt?: string } | null;
+    const aiResult = await generateScenarios({
+      observations,
+      requirements: scan.requirements,
+      ...(scanConfig?.scenarioPrompt?.trim()
+        ? { systemPrompt: scanConfig.scenarioPrompt.trim() }
+        : {}),
+    });
     const scenarios = validateGeneratedScenarios(
       { scenarios: aiResult.scenarios },
       observations,

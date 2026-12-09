@@ -43,6 +43,7 @@ Edit `.env` before starting services:
 2. Put the same password in both `DATABASE_URL` and `DATABASE_URL_DOCKER`.
 3. For a real AI call, set `AI_PROVIDER=openai-compatible`, `AI_BASE_URL` to the provider's API root, `AI_MODEL` to the exact model ID, and `AI_API_KEY` to your key. **Do not put the key in the browser or commit `.env`.**
 4. Leave `AI_PROVIDER=mock` to test the deterministic fixture flow without making paid API calls.
+5. Edit `AI_SYSTEM_PROMPT` in `.env` to change the default scenario-generation system prompt. On **New scan**, use **Your intent** → **Prompt** to compose an editable per-scan override; leave the prompt field blank to keep the `.env` default.
 
 Start the local infrastructure and prepare the database:
 
@@ -141,7 +142,18 @@ AI_MODEL=your-exact-model-id
 AI_API_KEY=your-secret-key
 ```
 
-For a local HTTP model endpoint, use HTTP only for loopback (`localhost`, `127.0.0.1`, `::1`). A provider running in Docker may require an approved host-gateway URL; use a provider endpoint you control and verify the worker can reach it. The API key is read only by the backend worker. The app records provider/model and token usage when returned, never the key or prompt contents.
+For a local HTTP model endpoint (for example Ollama), HTTP is allowed only for loopback (`localhost`, `127.0.0.1`, `::1`) and Docker Desktop’s host gateway (`host.docker.internal`). Scenario generation runs inside the browser-worker container, so point `AI_BASE_URL` at the host from Docker:
+
+```dotenv
+AI_PROVIDER=openai-compatible
+AI_BASE_URL=http://host.docker.internal:11434/v1
+AI_MODEL=qwen3.5:2b
+AI_API_KEY=ollama
+AI_REQUEST_TIMEOUT_MS=180000
+AI_REASONING_EFFORT=none
+```
+
+Pull the model with `ollama pull qwen3.5:2b`, keep Ollama running on the host, then recreate workers (`corepack pnpm workers:up`) so they pick up `.env`. `AI_API_KEY` is still required; any non-empty dummy value works for Ollama. Set `AI_REASONING_EFFORT=none` (the default) so Qwen3.5 thinking models put the answer in `message.content` instead of an empty content + `reasoning` field. The API key is read only by the backend worker. The app records provider/model and token usage when returned, never the key or prompt contents.
 
 Only sanitized page observations and your optional requirements are sent to the AI provider. Email-like strings, phone-like strings, long numbers, likely bearer/API secrets, query strings, field values, cookies, and storage state are excluded or redacted. This is best-effort redaction—not a guarantee that all personal data can be identified. Use test/staging content, not customer data.
 

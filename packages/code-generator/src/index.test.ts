@@ -60,11 +60,16 @@ test('generates a self-contained project ZIP only under local artifact storage',
       path.join(generated.directory, 'tests', 'generated.spec.ts'),
       'utf8',
     );
-    const scenarios = await fs.readFile(path.join(generated.directory, 'scenarios.json'), 'utf8');
+    const scenarios = await fs.readFile(
+      path.join(generated.directory, 'tests', 'scenarios.json'),
+      'utf8',
+    );
     const readme = await fs.readFile(path.join(generated.directory, 'README.md'), 'utf8');
+    assert.match(spec, /from '\.\/scenarios\.json'/);
     assert.match(spec, /getByRole/);
     assert.match(scenarios, /Welcome to the fixture/);
     assert.ok(generated.fileList.includes('playwright.config.ts'));
+    assert.ok(generated.fileList.includes('tests/scenarios.json'));
     assert.ok(generated.fileList.includes('.env.example'));
     assert.match(readme, /does not load `\.env` automatically/);
     assert.match(readme, /127\.0\.0\.1:3010/);

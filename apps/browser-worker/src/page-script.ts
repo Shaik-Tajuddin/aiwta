@@ -142,3 +142,55 @@ export type ExtractedPage = {
   landmarks: Array<{ role: string; label: string | undefined; index: number }>;
   documentOverflow: boolean;
 };
+
+export type FullPageMetrics = { width: number; height: number };
+
+/**
+ * Prepares a page for a full-page screenshot.
+ * Desktop layouts often clip footer/contact sections inside overflow containers;
+ * Playwright fullPage then only captures documentElement.scrollHeight.
+ * Keep this as a string for the same tsx/__name reason as extractPageExpression.
+ */
+export const prepareFullPageExpression = `(async () => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  if (!document.getElementById('aiwta-fullpage-style')) {
+    const style = document.createElement('style');
+    style.id = 'aiwta-fullpage-style';
+    style.textContent =
+      'html,body{height:auto!important;max-height:none!important;overflow:visible!important;}';
+    document.head.appendChild(style);
+  }
+  for (const el of Array.from(document.querySelectorAll('body *'))) {
+    const cs = window.getComputedStyle(el);
+    if (/(auto|scroll)/.test(cs.overflow + cs.overflowY + cs.overflowX)) {
+      el.style.setProperty('overflow', 'visible', 'important');
+      el.style.setProperty('max-height', 'none', 'important');
+      el.style.setProperty('height', 'auto', 'important');
+    }
+  }
+  const docHeight = () =>
+    Math.max(
+      document.body ? document.body.scrollHeight : 0,
+      document.documentElement.scrollHeight,
+      document.documentElement.offsetHeight,
+    );
+  let last = 0;
+  for (let i = 0; i < 40; i++) {
+    const total = docHeight();
+    window.scrollTo(0, Math.min(i * Math.max(window.innerHeight, 400), total));
+    await sleep(40);
+    if (total === last && i > 5) break;
+    last = total;
+  }
+  window.scrollTo(0, 0);
+  await sleep(80);
+  let bottom = docHeight();
+  for (const el of Array.from(document.querySelectorAll('body *'))) {
+    const rect = el.getBoundingClientRect();
+    bottom = Math.max(bottom, Math.ceil(rect.bottom + window.scrollY));
+  }
+  return {
+    width: Math.ceil(document.documentElement.clientWidth || window.innerWidth || 0),
+    height: Math.ceil(bottom),
+  };
+})()`;

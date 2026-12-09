@@ -63,6 +63,8 @@ services:
     cpus: 1.5
     pids_limit: 256
     restart: unless-stopped
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
     environment:
       NODE_ENV: development
       DATABASE_URL: ${DATABASE_URL_DOCKER:?Set DATABASE_URL_DOCKER in .env}
@@ -74,6 +76,8 @@ services:
       AI_REQUEST_TIMEOUT_MS: ${AI_REQUEST_TIMEOUT_MS:-60000}
       AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-3000}
       AI_MAX_INPUT_CHARS: ${AI_MAX_INPUT_CHARS:-30000}
+      AI_REASONING_EFFORT: ${AI_REASONING_EFFORT:-none}
+      AI_SYSTEM_PROMPT: ${AI_SYSTEM_PROMPT:-}
       LOCAL_DATA_ROOT: /workspace/.local
       DEV_TARGET_ALLOWLIST: ${DEV_TARGET_ALLOWLIST:-golden-site:8080}
       BROWSER_JOB_TIMEOUT_MS: ${BROWSER_JOB_TIMEOUT_MS:-180000}

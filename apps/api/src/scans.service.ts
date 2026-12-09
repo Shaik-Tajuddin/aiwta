@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import {
+  ComposePromptSchema,
   CreateScanSchema,
   PageObservationSchema,
   ReviewScenarioSchema,
@@ -11,6 +12,7 @@ import {
   type TestScenario,
   type ViewportProjectId,
 } from '@aiwta/contracts';
+import { composeScenarioPrompt, resolveSystemPrompt } from '@aiwta/ai-provider';
 import { prisma } from '@aiwta/database';
 import { validateTargetUrl, normalizeUrlForDisplay, TargetPolicyError } from '@aiwta/security';
 import { artifactPath, removeScanFiles } from '@aiwta/storage';
@@ -51,6 +53,7 @@ export class ScansService {
         message: 'Remove token, password, session, or API-key values from the URL before scanning.',
       });
 
+    const scenarioPrompt = input.data.scenarioPrompt.trim();
     const scan = await prisma.scan.create({
       data: {
         requestedUrl: target.toString(),
@@ -59,7 +62,10 @@ export class ScansService {
         authorized: true,
         status: 'QUEUED',
         currentStage: 'QUEUED',
-        config: { viewportProjectIds: input.data.viewportProjectIds },
+        config: {
+          viewportProjectIds: input.data.viewportProjectIds,
+          ...(scenarioPrompt ? { scenarioPrompt } : {}),
+        },
       },
     });
     await prisma.scanStageEvent.create({
@@ -88,6 +94,18 @@ export class ScansService {
       });
     }
     return { scanId: scan.id, status: 'QUEUED', createdAt: scan.createdAt.toISOString() };
+  }
+
+  composePrompt(body: unknown) {
+    const input = ComposePromptSchema.safeParse(body);
+    if (!input.success)
+      throw new BadRequestException({
+        code: 'PROMPT_INPUT_INVALID',
+        message: input.error.issues.map((issue) => issue.message).join(' '),
+      });
+    return {
+      prompt: composeScenarioPrompt(input.data.intent, resolveSystemPrompt()),
+    };
   }
 
   async listScans() {
@@ -136,14 +154,18 @@ export class ScansService {
       },
     });
     if (!scan) throw new NotFoundException({ code: 'SCAN_NOT_FOUND', message: 'Scan not found.' });
-    const config = scan.config as { viewportProjectIds?: string[] } | null;
-    const selectedViewports = (config?.viewportProjectIds ?? []).filter((id): id is ViewportProjectId =>
-      knownViewportProjectIds.includes(id as ViewportProjectId),
+    const config = scan.config as {
+      viewportProjectIds?: string[];
+      scenarioPrompt?: string;
+    } | null;
+    const selectedViewports = (config?.viewportProjectIds ?? []).filter(
+      (id): id is ViewportProjectId => knownViewportProjectIds.includes(id as ViewportProjectId),
     );
     return {
       id: scan.id,
       url: scan.displayUrl,
       requirements: scan.requirements,
+      scenarioPrompt: typeof config?.scenarioPrompt === 'string' ? config.scenarioPrompt : '',
       status: scan.status,
       currentStage: scan.currentStage,
       errorCode: scan.errorCode,
@@ -488,6 +510,65 @@ export class ScansService {
     });
     await this.stage(scanId, 'CANCELLED', 'INFO', 'Scan cancellation requested.');
     return { id: scanId, status: 'CANCELLED' };
+  }
+
+  async rescanScan(scanId: string) {
+    const scan = await this.assertScan(scanId);
+    if (!['FAILED', 'CANCELLED'].includes(scan.status))
+      throw new BadRequestException({
+        code: 'SCAN_NOT_RESCANNABLE',
+        message: 'Only a failed or cancelled scan can be re-queued with the same id.',
+      });
+    await this.queues.removeScan(scanId).catch(() => undefined);
+    const staleArtifacts = await prisma.evidenceArtifact.findMany({
+      where: { scanId, type: { in: ['screenshot', 'observation_json'] } },
+      select: { storageKey: true },
+    });
+    for (const artifact of staleArtifacts)
+      await fs.rm(artifactPath(artifact.storageKey), { force: true }).catch(() => undefined);
+    await prisma.$transaction([
+      prisma.pageObservation.deleteMany({ where: { scanId } }),
+      prisma.testScenario.deleteMany({ where: { scanId } }),
+      prisma.responsiveFinding.deleteMany({ where: { scanId } }),
+      prisma.scanStageEvent.deleteMany({ where: { scanId } }),
+      prisma.agentExecution.deleteMany({ where: { scanId } }),
+      prisma.evidenceArtifact.deleteMany({
+        where: { scanId, type: { in: ['screenshot', 'observation_json'] } },
+      }),
+      prisma.scan.update({
+        where: { id: scanId },
+        data: {
+          status: 'QUEUED',
+          currentStage: 'QUEUED',
+          errorCode: null,
+          errorMessage: null,
+        },
+      }),
+    ]);
+    await this.stage(
+      scanId,
+      'QUEUED',
+      'INFO',
+      'Re-scan requested. Reusing this scan id; previous inspection evidence was cleared.',
+    );
+    try {
+      await this.queues.enqueueScan(scanId);
+    } catch {
+      await prisma.scan.update({
+        where: { id: scanId },
+        data: {
+          status: 'FAILED',
+          currentStage: 'FAILED',
+          errorCode: 'QUEUE_UNAVAILABLE',
+          errorMessage: 'Could not enqueue the scan. Confirm Redis is running.',
+        },
+      });
+      throw new BadRequestException({
+        code: 'QUEUE_UNAVAILABLE',
+        message: 'Could not enqueue the scan. Confirm Redis is running.',
+      });
+    }
+    return { scanId, status: 'QUEUED' };
   }
 
   async deleteScan(scanId: string) {

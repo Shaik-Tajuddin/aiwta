@@ -8,6 +8,7 @@ import { validateTargetUrl } from '@aiwta/security';
 import { zipProject } from '@aiwta/code-generator';
 import { artifactPath, writeArtifact, projectPath } from '@aiwta/storage';
 import { redactSensitiveText } from '@aiwta/contracts';
+import { collectResults } from './collect-results';
 
 const queueName = 'test-execution';
 const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
@@ -88,62 +89,6 @@ function assertGeneratedPackage(raw: string) {
   };
   if (JSON.stringify(pkg.scripts) !== JSON.stringify(allowedScripts))
     throw new Error('Generated package scripts differ from the validated allowlist.');
-}
-
-function collectResults(
-  node: unknown,
-  results: Array<{
-    testKey: string;
-    projectName: string;
-    outcome: string;
-    durationMs: number;
-    error?: object;
-  }> = [],
-): typeof results {
-  if (!node || typeof node !== 'object') return results;
-  const value = node as {
-    suites?: unknown[];
-    tests?: Array<{
-      title?: string;
-      projectName?: string;
-      results?: Array<{
-        status?: string;
-        duration?: number;
-        error?: { message?: string; stack?: string };
-      }>;
-    }>;
-  };
-  for (const testCase of value.tests ?? []) {
-    for (const result of testCase.results ?? []) {
-      const status = result.status || 'unknown';
-      const outcome =
-        status === 'passed'
-          ? 'passed'
-          : status === 'skipped'
-            ? 'skipped'
-            : status === 'timedOut'
-              ? 'failed'
-              : status === 'interrupted'
-                ? 'failed'
-                : 'failed';
-      results.push({
-        testKey: (testCase.title || 'generated-test').slice(0, 180),
-        projectName: (testCase.projectName || 'unknown').slice(0, 60),
-        outcome,
-        durationMs: Math.max(0, Math.round(result.duration || 0)),
-        ...(result.error
-          ? {
-              error: {
-                message: redactSensitiveText(result.error.message || 'Test failed.').slice(0, 800),
-                stack: redactSensitiveText(result.error.stack || '').slice(0, 1200),
-              },
-            }
-          : {}),
-      });
-    }
-  }
-  for (const suite of value.suites ?? []) collectResults(suite, results);
-  return results;
 }
 
 async function bundleRunArtifacts(input: {
@@ -238,6 +183,10 @@ async function processRun(runId: string) {
       BASE_URL: target.toString(),
       DEV_TARGET_ALLOWLIST: process.env.DEV_TARGET_ALLOWLIST || 'golden-site:8080',
       NODE_ENV: 'test',
+      // Official Playwright image browsers live here; omitting this makes launch look in ~/.cache.
+      ...(process.env.PLAYWRIGHT_BROWSERS_PATH
+        ? { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }
+        : {}),
     };
     const install = await runCommand(
       npmCommand,

@@ -10,6 +10,11 @@ export class ScansController {
     return this.scans.createScan(body);
   }
 
+  @Post('compose-prompt')
+  composePrompt(@Body() body: unknown) {
+    return this.scans.composePrompt(body);
+  }
+
   @Get()
   list() {
     return this.scans.listScans();
@@ -42,6 +47,11 @@ export class ScansController {
   @Post(':scanId/cancel')
   cancel(@Param('scanId') scanId: string) {
     return this.scans.cancelScan(scanId);
+  }
+
+  @Post(':scanId/rescan')
+  rescan(@Param('scanId') scanId: string) {
+    return this.scans.rescanScan(scanId);
   }
 
   @Delete(':scanId')
