@@ -21,6 +21,7 @@ import { generateScenarios } from '@aiwta/ai-provider';
 import { validateGeneratedScenarios } from '@aiwta/scenario-engine';
 import { validateTargetUrl, TargetPolicyError } from '@aiwta/security';
 import { ensureLocalDirectories, writeArtifact } from '@aiwta/storage';
+import { extractPageExpression, type ExtractedPage } from './page-script';
 
 const queueName = 'browser-inspection';
 const log = (message: string, context?: string) =>
@@ -90,134 +91,7 @@ async function collectObservation(input: {
   consoleIssues: string[];
 }) {
   const { page, scanId, requestedUrl, viewportProjectId } = input;
-  const extracted = await page.evaluate(() => {
-    const visible = (element: Element) => {
-      const node = element as HTMLElement;
-      const style = window.getComputedStyle(node);
-      const rect = node.getBoundingClientRect();
-      return (
-        style.display !== 'none' &&
-        style.visibility !== 'hidden' &&
-        Number(style.opacity || 1) > 0 &&
-        rect.width > 0 &&
-        rect.height > 0
-      );
-    };
-    const nameOf = (element: Element) => {
-      const node = element as HTMLElement;
-      const aria = node.getAttribute('aria-label') || node.getAttribute('title');
-      const labelled =
-        'labels' in node && (node as HTMLInputElement).labels
-          ? Array.from((node as HTMLInputElement).labels!)
-              .map((label) => label.innerText)
-              .join(' ')
-          : '';
-      const text = node.innerText || node.textContent || '';
-      return (aria || labelled || text || (node as HTMLInputElement).placeholder || '')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 300);
-    };
-    const headings = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
-      .filter(visible)
-      .slice(0, 100)
-      .map((element, index) => ({
-        level: Number(element.tagName.slice(1)),
-        text: (element.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 300),
-        index,
-      }))
-      .filter((item) => item.text.length > 0);
-    const selectors =
-      'button,a[href],input,textarea,select,[role="button"],[role="link"],[role="tab"]';
-    const controls = Array.from(document.querySelectorAll(selectors))
-      .filter(visible)
-      .slice(0, 200)
-      .map((element, index) => {
-        const node = element as HTMLInputElement;
-        const tag = element.tagName.toLowerCase();
-        const role =
-          element.getAttribute('role') ||
-          (tag === 'a'
-            ? 'link'
-            : tag === 'button'
-              ? 'button'
-              : tag === 'select'
-                ? 'combobox'
-                : tag === 'textarea'
-                  ? 'textbox'
-                  : tag === 'input'
-                    ? node.type === 'checkbox'
-                      ? 'checkbox'
-                      : node.type === 'radio'
-                        ? 'radio'
-                        : 'textbox'
-                    : 'button');
-        const type =
-          tag === 'button' || role === 'button'
-            ? 'button'
-            : tag === 'a' || role === 'link'
-              ? 'link'
-              : tag === 'textarea'
-                ? 'textarea'
-                : tag === 'select'
-                  ? 'select'
-                  : tag === 'input' && node.type === 'checkbox'
-                    ? 'checkbox'
-                    : tag === 'input' && node.type === 'radio'
-                      ? 'radio'
-                      : tag === 'input'
-                        ? 'input'
-                        : 'other';
-        const labels =
-          'labels' in node && node.labels
-            ? Array.from(node.labels)
-                .map((label) => label.innerText)
-                .join(' ')
-            : '';
-        const aria = element.getAttribute('aria-label') || element.getAttribute('title') || '';
-        return {
-          index,
-          type,
-          role,
-          accessibleName: (
-            aria ||
-            labels ||
-            (tag === 'input' || tag === 'textarea'
-              ? node.placeholder || ''
-              : element.textContent || '')
-          )
-            .replace(/\s+/g, ' ')
-            .trim()
-            .slice(0, 300),
-          label: labels.replace(/\s+/g, ' ').trim().slice(0, 300),
-          href: tag === 'a' ? (element as HTMLAnchorElement).href : undefined,
-          inputType: tag === 'input' ? node.type : undefined,
-          visible: visible(element),
-          enabled: !('disabled' in node && node.disabled),
-          required: 'required' in node ? node.required : undefined,
-        };
-      });
-    const landmarks = Array.from(
-      document.querySelectorAll(
-        'main,header,nav,footer,aside,[role="main"],[role="navigation"],[role="contentinfo"]',
-      ),
-    )
-      .filter(visible)
-      .slice(0, 50)
-      .map((element, index) => ({
-        role: element.getAttribute('role') || element.tagName.toLowerCase(),
-        label: element.getAttribute('aria-label') || undefined,
-        index,
-      }));
-    return {
-      title: document.title || null,
-      finalUrl: window.location.href,
-      headings,
-      controls,
-      landmarks,
-      documentOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
-    };
-  });
+  const extracted = await page.evaluate<ExtractedPage>(extractPageExpression);
 
   const screenshot = await page
     .screenshot({ fullPage: true, animations: 'disabled', timeout: 12000 })
