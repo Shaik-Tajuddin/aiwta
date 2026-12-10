@@ -17,17 +17,32 @@ function safeProjectName(value: string): string {
   );
 }
 
+const VIEWPORT_PROJECT_IDS = ['desktop-chromium', 'mobile-chromium', 'mobile-webkit'] as const;
+
+// The evidence ID prefix names the viewport the element was observed in. Trust it over
+// the model-supplied viewportProjectIds, which can disagree with the evidence.
+function stepViewportProjectIds(step: TestScenario['steps'][number]): ViewportProjectId[] {
+  const observed = VIEWPORT_PROJECT_IDS.find((id) => step.evidenceId.startsWith(`${id}-`));
+  return observed ? [observed] : (step.viewportProjectIds as ViewportProjectId[]);
+}
+
 function scenarioSource(scenarios: TestScenario[]): string {
   return JSON.stringify(
-    scenarios.map((scenario) => ({
-      id: scenario.id,
-      title: scenario.title,
-      scenarioKey: scenario.scenarioKey,
-      steps: scenario.steps,
-      viewportProjectIds: [
-        ...new Set(scenario.steps.flatMap((step) => step.viewportProjectIds)),
-      ] as ViewportProjectId[],
-    })),
+    scenarios.map((scenario) => {
+      const steps = scenario.steps.map((step) => ({
+        ...step,
+        viewportProjectIds: stepViewportProjectIds(step),
+      }));
+      return {
+        id: scenario.id,
+        title: scenario.title,
+        scenarioKey: scenario.scenarioKey,
+        steps,
+        viewportProjectIds: [
+          ...new Set(steps.flatMap((step) => step.viewportProjectIds)),
+        ] as ViewportProjectId[],
+      };
+    }),
     null,
     2,
   );

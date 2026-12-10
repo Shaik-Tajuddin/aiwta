@@ -215,6 +215,11 @@ async function inspectViewport(
         redactSensitiveText(error instanceof Error ? error.message : 'Navigation failed.'),
       );
     }
+    // domcontentloaded fires before client-side apps render; wait (bounded) for network idle
+    // so the capture includes the rendered page rather than an empty shell.
+    if (status !== 'failed') {
+      await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => undefined);
+    }
     await page
       .locator('body')
       .waitFor({ state: 'visible', timeout: 2000 })
@@ -546,7 +551,9 @@ void ensureLocalDirectories()
       },
     );
     worker.on('ready', () =>
-      log(`Connected to Redis and listening for browser-inspection jobs (concurrency=${concurrency}).`),
+      log(
+        `Connected to Redis and listening for browser-inspection jobs (concurrency=${concurrency}).`,
+      ),
     );
     worker.on('failed', (job, error) =>
       log(`Job ${job?.id ?? 'unknown'} failed: ${redactSensitiveText(error.message)}`),

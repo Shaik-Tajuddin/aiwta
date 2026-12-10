@@ -25,6 +25,10 @@ export const DEFAULT_SCENARIO_SYSTEM_PROMPT = [
   'confidence is a heuristic model score, not a probability. Do not overstate it.',
 ].join(' ');
 
+/** Appended to every scenario request so custom prompts cannot drop required fields. */
+export const SCENARIO_OUTPUT_CONTRACT =
+  'Each scenario object must include all of these fields: id, scenarioKey, title, description, category (smoke, functional, responsive, accessibility or negative), priority (critical, high, medium or low), steps (1 to 8 objects with kind, expected and evidenceId; kind must be exactly one of title_visible, heading_visible, button_visible, link_visible or form_control_visible), expectedResults (1 to 8 strings), evidenceIds (at least one), evidenceClass (observed, transition_verified, specification_backed, inferred or unknown), confidence (number from 0 to 1), reviewStatus (ready, needs_review, approved, excluded or blocked) and risk (read_only, reversible, state_changing, external_side_effect or unknown; use read_only for browser inspection). Use only the listed values for every enum field.';
+
 export interface GenerateScenarioInput {
   observations: PageObservation[];
   requirements?: string;
@@ -121,33 +125,45 @@ function safeUrlPath(value: string): string {
 }
 
 export function toSanitizedEvidence(observations: PageObservation[], maxChars = 30000): string {
-  const sanitized = observations.map((observation) => ({
-    viewport: observation.viewportProjectId,
-    viewportSize: observation.viewport,
-    pageStatus: observation.pageStatus,
-    title: observation.title ? redactSensitiveText(observation.title) : null,
-    pagePath: safeUrlPath(observation.finalUrl),
-    headings: observation.headings
-      .slice(0, 60)
-      .map((heading) => ({ ...heading, text: redactSensitiveText(heading.text) })),
-    controls: observation.elements.slice(0, 100).map((element) => ({
-      id: element.id,
-      evidenceId: element.evidenceId,
-      type: element.type,
-      role: element.role,
-      name: element.accessibleName ? redactSensitiveText(element.accessibleName) : undefined,
-      label: element.label ? redactSensitiveText(element.label) : undefined,
-      placeholder: element.placeholder ? redactSensitiveText(element.placeholder) : undefined,
-      inputType: element.inputType,
-      visible: element.visible,
-      enabled: element.enabled,
-      required: element.required,
-      hrefPath: element.href ? safeUrlPath(element.href) : undefined,
-    })),
-    documentOverflow: observation.documentOverflow,
-  }));
-  const serialized = JSON.stringify(sanitized);
-  return serialized.length <= maxChars ? serialized : `${serialized.slice(0, maxChars)}]`;
+  // Shrink headings and controls per observation until the JSON fits; never cut the string,
+  // because a truncated JSON document cannot be parsed later.
+  const build = (controlCap: number, headingCap: number) =>
+    observations.map((observation) => ({
+      viewport: observation.viewportProjectId,
+      viewportSize: observation.viewport,
+      pageStatus: observation.pageStatus,
+      title: observation.title ? redactSensitiveText(observation.title) : null,
+      pagePath: safeUrlPath(observation.finalUrl),
+      headings: observation.headings
+        .slice(0, headingCap)
+        .map((heading) => ({ ...heading, text: redactSensitiveText(heading.text) })),
+      controls: observation.elements.slice(0, controlCap).map((element) => ({
+        id: element.id,
+        evidenceId: element.evidenceId,
+        type: element.type,
+        role: element.role,
+        name: element.accessibleName ? redactSensitiveText(element.accessibleName) : undefined,
+        label: element.label ? redactSensitiveText(element.label) : undefined,
+        placeholder: element.placeholder ? redactSensitiveText(element.placeholder) : undefined,
+        inputType: element.inputType,
+        visible: element.visible,
+        enabled: element.enabled,
+        required: element.required,
+        hrefPath: element.href ? safeUrlPath(element.href) : undefined,
+      })),
+      documentOverflow: observation.documentOverflow,
+    }));
+  for (const [controlCap, headingCap] of [
+    [100, 60],
+    [50, 30],
+    [25, 15],
+    [10, 8],
+    [0, 0],
+  ] as const) {
+    const serialized = JSON.stringify(build(controlCap, headingCap));
+    if (serialized.length <= maxChars) return serialized;
+  }
+  return JSON.stringify(build(0, 0));
 }
 
 function asNonEmptyText(value: unknown): string | undefined {
@@ -270,7 +286,7 @@ export async function generateScenarios(
     temperature: 0.1,
     max_tokens: input.maxOutputTokens ?? Number(process.env.AI_MAX_OUTPUT_TOKENS || 3000),
     messages: [
-      { role: 'system', content: systemPrompt },
+      { role: 'system', content: `${systemPrompt}\n\n${SCENARIO_OUTPUT_CONTRACT}` },
       { role: 'user', content: userPayload },
     ],
   };
@@ -294,9 +310,7 @@ export async function generateScenarios(
   if (!response.ok) {
     const status = response.status;
     const detail = summarizeProviderErrorBody(await response.text().catch(() => ''));
-    const hint = detail
-      ? `${providerStatusHint(status)} ${detail}`
-      : providerStatusHint(status);
+    const hint = detail ? `${providerStatusHint(status)} ${detail}` : providerStatusHint(status);
     throw new AiProviderError('AI_PROVIDER_ERROR', `AI request failed. ${hint}`);
   }
   const body = (await response.json()) as {
@@ -313,7 +327,7 @@ export async function generateScenarios(
       'AI_OUTPUT_SCHEMA_INVALID',
       `AI output did not match the scenario contract: ${parsed.error.issues
         .slice(0, 3)
-        .map((issue) => issue.message)
+        .map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`)
         .join('; ')}`,
     );
   const usage = body.usage
