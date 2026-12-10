@@ -188,9 +188,6 @@ importers:
       '@aiwta/scenario-engine':
         specifier: workspace:*
         version: link:../scenario-engine
-      zod:
-        specifier: 3.25.76
-        version: 3.25.76
     devDependencies:
       tsx:
         specifier: 4.20.6
@@ -258,9 +255,6 @@ importers:
       '@aiwta/contracts':
         specifier: workspace:*
         version: link:../contracts
-      zod:
-        specifier: 3.25.76
-        version: 3.25.76
     devDependencies:
       tsx:
         specifier: 4.20.6

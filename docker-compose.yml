@@ -58,7 +58,7 @@ services:
     build:
       context: .
       dockerfile: infrastructure/docker/playwright-worker.Dockerfile
-    command: ['pnpm', '--filter', '@aiwta/browser-worker', 'dev']
+    command: ['pnpm', '--filter', '@aiwta/browser-worker', 'start']
     init: true
     user: 'pwuser'
     mem_limit: 3g
@@ -103,7 +103,7 @@ services:
     build:
       context: .
       dockerfile: infrastructure/docker/playwright-worker.Dockerfile
-    command: ['pnpm', '--filter', '@aiwta/test-runner', 'dev']
+    command: ['pnpm', '--filter', '@aiwta/test-runner', 'start']
     init: true
     user: 'pwuser'
     mem_limit: 3g

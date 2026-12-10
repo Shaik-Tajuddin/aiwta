@@ -43,8 +43,10 @@ RUN pnpm --filter @aiwta/database db:generate \
 COPY apps/browser-worker apps/browser-worker
 COPY apps/test-runner apps/test-runner
 
-RUN pnpm --filter @aiwta/browser-worker exec playwright install --with-deps chromium webkit \
+RUN pnpm --filter @aiwta/browser-worker run build \
+ && pnpm --filter @aiwta/test-runner run build \
+ && pnpm --filter @aiwta/browser-worker exec playwright install --with-deps chromium webkit \
  && chown -R pwuser:pwuser /workspace /ms-playwright /home/pwuser
 
 USER pwuser
-CMD ["pnpm", "--filter", "@aiwta/browser-worker", "dev"]
+CMD ["pnpm", "--filter", "@aiwta/browser-worker", "start"]

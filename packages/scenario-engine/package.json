@@ -11,8 +11,7 @@
     "test": "tsx --test src/index.test.ts"
   },
   "dependencies": {
-    "@aiwta/contracts": "workspace:*",
-    "zod": "3.25.76"
+    "@aiwta/contracts": "workspace:*"
   },
   "devDependencies": {
     "tsx": "4.20.6",

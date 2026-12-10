@@ -12,8 +12,7 @@
   },
   "dependencies": {
     "@aiwta/contracts": "workspace:*",
-    "@aiwta/scenario-engine": "workspace:*",
-    "zod": "3.25.76"
+    "@aiwta/scenario-engine": "workspace:*"
   },
   "devDependencies": {
     "tsx": "4.20.6",
