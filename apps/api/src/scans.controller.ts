@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ScansService } from './scans.service';
 
 @Controller('scans')
@@ -12,17 +12,17 @@ export class ScansController {
   list() { return this.scans.listScans(); }
 
   @Get(':scanId')
-  get(@Param('scanId') scanId: string) { return this.scans.getScan(scanId); }
+  get(@Param('scanId', ParseUUIDPipe) scanId: string) { return this.scans.getScan(scanId); }
 
   @Get(':scanId/scenarios')
-  scenarios(@Param('scanId') scanId: string) { return this.scans.getScenarios(scanId); }
+  scenarios(@Param('scanId', ParseUUIDPipe) scanId: string) { return this.scans.getScenarios(scanId); }
 
   @Patch(':scanId/scenarios/:scenarioId')
-  review(@Param('scanId') scanId: string, @Param('scenarioId') scenarioId: string, @Body() body: unknown) { return this.scans.reviewScenario(scanId, scenarioId, body); }
+  review(@Param('scanId', ParseUUIDPipe) scanId: string, @Param('scenarioId', ParseUUIDPipe) scenarioId: string, @Body() body: unknown) { return this.scans.reviewScenario(scanId, scenarioId, body); }
 
   @Post(':scanId/generate')
-  generate(@Param('scanId') scanId: string) { return this.scans.generateProject(scanId); }
+  generate(@Param('scanId', ParseUUIDPipe) scanId: string) { return this.scans.generateProject(scanId); }
 
   @Post(':scanId/cancel')
-  cancel(@Param('scanId') scanId: string) { return this.scans.cancelScan(scanId); }
+  cancel(@Param('scanId', ParseUUIDPipe) scanId: string) { return this.scans.cancelScan(scanId); }
 }

@@ -1,6 +1,6 @@
 # AI Web Test Architect — local MVP
 
-A local-first app for inspecting **one authorized webpage at a time**, reviewing evidence-backed scenarios, and generating a standalone Playwright TypeScript project. The UI, API, PostgreSQL, Redis, browser worker, and test runner are local; there is no hosting/deployment setup.
+A local-first app for inspecting **one authorized webpage at a time**, reviewing evidence-backed scenarios, and generating a standalone Playwright TypeScript project. For development, the UI and API run on your machine and everything else runs in Docker. You can also run the whole app in containers; see [Run everything in containers](#run-everything-in-containers).
 
 > **Accuracy:** No claim of 100% accuracy is made. A rendered page cannot reveal hidden product rules. The MVP gates executable checks on browser evidence and human approval, and uses controlled golden fixtures to measure reliability.
 
@@ -14,7 +14,7 @@ A local-first app for inspecting **one authorized webpage at a time**, reviewing
 - Optional user-provided acceptance criteria; AI-generated structured scenarios are matched back to captured evidence.
 - AI provider adapter: deterministic mock for local boot/tests, or a configurable OpenAI-compatible endpoint. API keys stay in backend `.env`.
 - Human approval before project generation; explicit action before test execution.
-- Independent ZIP project with Playwright config, reports, and request-level private-address checks.
+- Independent ZIP project with Playwright config, reports, and a local proxy that refuses private addresses.
 
 ## Prerequisites (Windows native)
 
@@ -56,6 +56,25 @@ corepack pnpm dev
 ```
 
 Open **http://localhost:3000**. The UI proxies `/api/*` to the local API; browser code does not call a hard-coded localhost API port.
+
+If a port is already used by another project, change `POSTGRES_PORT`, `REDIS_PORT` or `PORT` in `.env`, and update the same port in `DATABASE_URL`, `REDIS_URL` or `APP_URL`.
+
+### Run everything in containers
+
+After creating `.env` as above:
+
+```powershell
+corepack pnpm app:up      # builds images, applies migrations, starts all services
+corepack pnpm app:down    # stops them; keeps the data
+```
+
+Open the address in `APP_URL` (default http://localhost:3000). To open the app from any other address, first:
+
+1. Set `APP_PASSWORD` to a long random value. The browser asks for it; any user name works. If `WEB_BIND` is not a loopback address and there is no password, the dashboard refuses every request.
+2. Set `APP_URL` to the exact `https://` address users open. Writes from any other origin are refused.
+3. Put a reverse proxy with TLS in front of the dashboard. Basic authentication without TLS exposes the password.
+
+Read [docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md) before exposing the app beyond your own machine.
 
 ### Built-in golden fixture
 
@@ -119,7 +138,7 @@ corepack pnpm workers:up              # Build and start isolated workers
 corepack pnpm workers:down
 corepack pnpm docker:logs
 corepack pnpm typecheck
-corepack pnpm test
+corepack pnpm test                    # First run: pnpm --filter @aiwta/browser-worker exec playwright install chromium webkit
 corepack pnpm build
 corepack pnpm infra:down              # Stop services; keeps database volumes
 ```
@@ -148,8 +167,8 @@ Only sanitized page observations and your optional requirements are sent to the 
 ## Security notes and current limitations
 
 - The user must affirm ownership/authorization. Form submission and other state-changing interactions are not generated or executed by this MVP.
-- The API binds to loopback for the local single-user workflow; PostgreSQL and Redis ports also bind only to loopback. There is no account login.
-- The browser worker checks the initial URL, redirects, and browser requests against DNS/IP policy. App-level DNS checks cannot completely eliminate DNS rebinding/TOCTOU without network-level egress enforcement; never expose this local worker to untrusted users.
+- The dashboard, API, PostgreSQL and Redis bind to loopback by default. There are no user accounts; an optional shared password (`APP_PASSWORD`) protects the containerised app.
+- All HTTP(S) and WebSocket traffic from the browser goes through an in-process proxy that validates every destination, including redirects, and connects only to the address it validated. WebRTC is not covered, and there is no network-level egress firewall; never expose this local worker to untrusted users.
 - Docker Compose is for local development, not a production network firewall. No cloud hosting is included.
 - API and browser logs redact common sensitive patterns, but screenshots can still contain sensitive content. Use staging data and delete `.local/` when finished.
 - Test code is created from validated, approved scenario data and executed in a separate container; package install scripts are disabled. Bounded repair only adjusts the Playwright assertion wait and never changes the expected value; each patch is reviewed and versioned. Do not manually add arbitrary code/dependencies to `.local/projects` and run them through the worker.

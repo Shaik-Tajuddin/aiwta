@@ -19,7 +19,8 @@
 
 - HTTP/HTTPS-only target validation; URL credentials and sensitive query keys are rejected.
 - DNS A/AAAA validation blocks loopback, private, link-local, reserved, and non-routable addresses.
-- Browser request routing re-checks redirects and subresources; the built-in fixture is allowed by one exact host/port.
+- The browser reaches the network only through an in-process proxy. It validates every destination, including redirects and subresources, and connects to the validated address, which closes the DNS-rebinding gap for proxied traffic. The built-in fixture is allowed by one exact host/port.
+- Writes from any origin other than `APP_URL` are refused. Without `APP_PASSWORD`, the dashboard answers only on loopback host names; with it, every page and API call needs the password.
 - User must confirm authorization before creating a scan.
 - No form submissions, payment/deletion flows, or arbitrary actions are generated or executed.
 - Model receives limited normalized observations, not screenshots, cookies, input values, or storage state; common email/phone/secret patterns are redacted.
@@ -33,7 +34,8 @@
 
 ## Residual risks / not production-grade
 
-- DNS validation followed by a browser connection has a TOCTOU/DNS-rebinding gap. Compose alone is not an egress firewall; network-level egress control is required before exposing this to other users.
+- The proxy does not cover WebRTC, and code that escapes the browser would bypass it. Compose alone is not an egress firewall; network-level egress control is required before exposing this to other users.
+- `APP_PASSWORD` is one shared secret with no rate limiting, accounts or audit trail, and it needs TLS in front.
 - A malicious public page can consume resources or attempt browser exploits. Keep worker concurrency/timeouts bounded and update Playwright promptly.
 - Redaction is heuristic; arbitrary PII or secrets in page text/screenshots can be missed. Use non-production test data and review provider data handling before enabling real AI.
 - Screenshots and HTML artifacts may include sensitive material. They live in `.local/`; no automatic retention cleanup is implemented yet.

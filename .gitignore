@@ -18,3 +18,4 @@ Thumbs.db
 *.zip
 *.trace
 *.tsbuildinfo
+.test-output-*/

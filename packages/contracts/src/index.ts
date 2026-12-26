@@ -31,18 +31,27 @@ export type RepairPatch = z.infer<typeof RepairPatchSchema>;
 export const ScenarioCategorySchema = z.enum(['smoke', 'functional', 'responsive', 'accessibility', 'negative']);
 export const ScenarioPrioritySchema = z.enum(['critical', 'high', 'medium', 'low']);
 
+export const EVIDENCE_TEXT_LIMITS = { title: 300, heading: 300, name: 200, consoleIssue: 500 } as const;
+
+/** Redacted or possibly truncated text can never equal what the page shows, so it must not become an assertion. */
+export function isAssertableText(text: string, limit: number): boolean {
+  return text.trim().length > 0 && text.length < limit && !text.includes('[redacted-');
+}
+
 export const ObservationElementSchema = z.object({
   id: z.string().min(1),
   type: z.enum(['button', 'link', 'input', 'textarea', 'select', 'checkbox', 'radio', 'other']),
   role: z.string().optional(),
-  accessibleName: z.string().max(200).optional(),
-  label: z.string().max(200).optional(),
+  accessibleName: z.string().max(EVIDENCE_TEXT_LIMITS.name).optional(),
+  label: z.string().max(EVIDENCE_TEXT_LIMITS.name).optional(),
   placeholder: z.string().max(200).optional(),
   href: z.string().max(2048).optional(),
   inputType: z.string().max(30).optional(),
   visible: z.boolean(),
   enabled: z.boolean(),
   required: z.boolean().optional(),
+  /** False when the locator a generated test would use did not find this element during the scan. */
+  locatorVerified: z.boolean().optional(),
   evidenceId: z.string().min(1)
 });
 export type ObservationElement = z.infer<typeof ObservationElementSchema>;
@@ -53,16 +62,16 @@ export const PageObservationSchema = z.object({
   viewportProjectId: ViewportProjectIdSchema,
   requestedUrl: z.string().url(),
   finalUrl: z.string().url(),
-  title: z.string().max(300).nullable(),
+  title: z.string().max(EVIDENCE_TEXT_LIMITS.title).nullable(),
   titleEvidenceId: z.string().optional(),
   capturedAt: z.string().datetime(),
   viewport: z.object({ width: z.number().int().positive(), height: z.number().int().positive(), isMobile: z.boolean() }),
   pageStatus: z.enum(['loaded', 'partial', 'failed']),
-  headings: z.array(z.object({ level: z.number().int().min(1).max(6), text: z.string().min(1).max(300), evidenceId: z.string().min(1) })).max(100),
+  headings: z.array(z.object({ level: z.number().int().min(1).max(6), text: z.string().min(1).max(EVIDENCE_TEXT_LIMITS.heading), locatorVerified: z.boolean().optional(), evidenceId: z.string().min(1) })).max(100),
   landmarks: z.array(z.object({ role: z.string(), label: z.string().optional(), evidenceId: z.string() })).max(50),
   elements: z.array(ObservationElementSchema).max(200),
   documentOverflow: z.boolean().optional(),
-  consoleIssues: z.array(z.string().max(500)).max(30).default([]),
+  consoleIssues: z.array(z.string().max(EVIDENCE_TEXT_LIMITS.consoleIssue)).max(30).default([]),
   screenshotArtifactId: z.string().optional(),
   evidenceArtifactId: z.string().optional()
 });
@@ -112,12 +121,12 @@ export interface StageEventDto {
   createdAt: string;
 }
 
+/** Does not shorten the text: callers with a storage limit must slice the result. */
 export function redactSensitiveText(value: string): string {
   return value
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]')
-    .replace(/\b(?:\+?\d[\d\s().-]{8,}\d)\b/g, '[redacted-phone]')
+    .replace(/[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,255}\.[A-Z]{2,}/gi, '[redacted-email]')
+    .replace(/\b(?:\+?\d[\d\s().-]{8,40}\d)\b/g, '[redacted-phone]')
     .replace(/\b(?:\d[ -]*?){13,19}\b/g, '[redacted-number]')
     .replace(/\b(?:sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~+/-]+=*)\b/gi, '[redacted-secret]')
-    .replace(/([?&](?:token|key|secret|auth|session|code|password|credential|signature|api[_-]?key|access[_-]?token|refresh[_-]?token)[A-Za-z0-9_.-]*)=([^&#\s]*)/gi, (_match, prefix: string) => `${prefix}=[redacted-query]`)
-    .slice(0, 500);
+    .replace(/([?&](?:token|key|secret|auth|session|code|password|credential|signature|api[_-]?key|access[_-]?token|refresh[_-]?token)[A-Za-z0-9_.-]*)=([^&#\s]*)/gi, (_match, prefix: string) => `${prefix}=[redacted-query]`);
 }

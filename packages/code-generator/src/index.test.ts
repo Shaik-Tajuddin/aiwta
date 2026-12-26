@@ -25,7 +25,7 @@ test('generates a self-contained project ZIP only under local artifact storage',
   try {
     const generated = await generateProject({ projectId: 'generator-test-project', scanId: 'scan-test', name: 'aiwta-test-project', scenarios: [scenario] });
     const spec = await fs.readFile(path.join(generated.directory, 'tests', 'generated.spec.ts'), 'utf8');
-    const scenarios = await fs.readFile(path.join(generated.directory, 'scenarios.json'), 'utf8');
+    const scenarios = await fs.readFile(path.join(generated.directory, 'tests', 'scenarios.json'), 'utf8');
     const readme = await fs.readFile(path.join(generated.directory, 'README.md'), 'utf8');
     assert.match(spec, /getByRole/);
     assert.match(scenarios, /Welcome to the fixture/);

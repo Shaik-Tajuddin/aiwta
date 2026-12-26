@@ -10,6 +10,8 @@ import { generateProject as createProjectFiles, zipProject } from '@aiwta/code-g
 import { validateGeneratedScenarios } from '@aiwta/scenario-engine';
 import { QueueService } from './queue.service';
 
+const CANCELLABLE = ['CREATED', 'VALIDATING_TARGET', 'QUEUED', 'INSPECTING', 'GENERATING_SCENARIOS'];
+
 @Injectable()
 export class ScansService {
   constructor(private readonly queues: QueueService) {}
@@ -110,7 +112,8 @@ export class ScansService {
       ...(row.requirementRef ? { requirementRef: row.requirementRef } : {})
     }));
     const evidenceChecked = validateGeneratedScenarios({ scenarios: approved }, observations, scan.requirements);
-    const executable = evidenceChecked.filter((item) => item.risk === 'read_only' && ['observed', 'transition_verified', 'specification_backed'].includes(item.evidenceClass)).map((item) => ({ ...item, reviewStatus: 'approved' as const }));
+    const storedIds = new Map(approved.map((item) => [item.scenarioKey, item.id]));
+    const executable = evidenceChecked.filter((item) => item.risk === 'read_only' && ['observed', 'transition_verified', 'specification_backed'].includes(item.evidenceClass)).map((item) => ({ ...item, id: storedIds.get(item.scenarioKey) ?? item.id, reviewStatus: 'approved' as const }));
     if (executable.length === 0) throw new BadRequestException({ code: 'NO_EXECUTABLE_SCENARIOS', message: 'Approved scenarios no longer match captured evidence. Re-run the scan or review the scenarios again.' });
 
     const projectId = randomUUID();
@@ -147,9 +150,12 @@ export class ScansService {
   async startExecution(projectId: string) {
     const project = await prisma.generatedProject.findUnique({ where: { id: projectId }, include: { scan: true } });
     if (!project) throw new NotFoundException({ code: 'PROJECT_NOT_FOUND', message: 'Generated project not found.' });
-    if (!['READY', 'COMPLETED', 'COMPLETED_WITH_ISSUES', 'FAILED'].includes(project.status)) throw new BadRequestException({ code: 'PROJECT_NOT_READY', message: 'Project is not ready to run or already has an active execution.' });
-    const run = await prisma.testRun.create({ data: { projectId, status: 'QUEUED' } });
-    await prisma.generatedProject.update({ where: { id: projectId }, data: { status: 'QUEUED' } });
+    // Claim the project in one statement so that two clicks cannot start two runs in the same directory.
+    const run = await prisma.$transaction(async (transaction) => {
+      const claimed = await transaction.generatedProject.updateMany({ where: { id: projectId, status: { in: ['READY', 'COMPLETED', 'COMPLETED_WITH_ISSUES', 'FAILED'] } }, data: { status: 'QUEUED' } });
+      if (claimed.count === 0) throw new BadRequestException({ code: 'PROJECT_NOT_READY', message: 'Project is not ready to run or already has an active execution.' });
+      return transaction.testRun.create({ data: { projectId, status: 'QUEUED' } });
+    });
     try { await this.queues.enqueueTestRun(run.id); }
     catch {
       await prisma.testRun.update({ where: { id: run.id }, data: { status: 'FAILED', completedAt: new Date(), summary: { failureMessage: 'Could not enqueue the run. Confirm Redis is running.' } } });
@@ -167,9 +173,9 @@ export class ScansService {
 
   async cancelScan(scanId: string) {
     const scan = await this.assertScan(scanId);
-    if (['COMPLETED', 'COMPLETED_WITH_ISSUES', 'FAILED', 'CANCELLED'].includes(scan.status)) return { id: scanId, status: scan.status };
+    const cancelled = await prisma.scan.updateMany({ where: { id: scanId, status: { in: CANCELLABLE } }, data: { status: 'CANCELLED', currentStage: 'CANCELLED' } });
+    if (cancelled.count === 0) return { id: scanId, status: scan.status };
     await this.queues.removeScan(scanId);
-    await prisma.scan.update({ where: { id: scanId }, data: { status: 'CANCELLED', currentStage: 'CANCELLED' } });
     await this.stage(scanId, 'CANCELLED', 'INFO', 'Scan cancellation requested.');
     return { id: scanId, status: 'CANCELLED' };
   }

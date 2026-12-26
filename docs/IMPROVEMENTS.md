@@ -1,0 +1,72 @@
+# Improvements and path to production
+
+Updated: 2026-12-27
+
+This lists what the app still needs, in order of importance. The bugs from the code review are tracked separately in [CODE_REVIEW.md](CODE_REVIEW.md).
+
+## Is it ready to deploy?
+
+| Use | Ready? | What it takes |
+|---|---|---|
+| One person, on their own machine | Yes | `pnpm app:up`; see the [README](../README.md) |
+| A small trusted team, on a private server | After setup | Set `APP_PASSWORD` and `APP_URL`, put TLS in front, and do P1 items 1 to 3 |
+| Customers or the public internet | **No** | All of P1 and P2, plus an external security test |
+
+The app opens web pages that other people control. That makes network isolation (P1 item 1) the most important remaining gap.
+
+## Added in this round
+
+| Improvement | Where |
+|---|---|
+| The whole app runs in containers, with migrations applied automatically | [docker-compose.yml](../docker-compose.yml), [app.Dockerfile](../infrastructure/docker/app.Dockerfile) |
+| Optional shared password; a published port without one refuses every request | [middleware.ts](../apps/web/middleware.ts) |
+| Writes from other websites are refused | [main.ts](../apps/api/src/main.ts) |
+| All browser traffic passes through a proxy that blocks private addresses | [security/src/index.ts](../packages/security/src/index.ts) |
+| Every offered check has already passed against the live page during the scan | [inspect.ts](../apps/browser-worker/src/inspect.ts) |
+| Runs whose worker died or whose job was lost are closed automatically | [test-runner/src/main.ts](../apps/test-runner/src/main.ts) |
+| A page stuck in a script can no longer hold the scan worker | [inspect.ts](../apps/browser-worker/src/inspect.ts) |
+| Host ports are configurable, so the app can run next to other projects | [.env.example](../.env.example) |
+| Tests that use real browsers, and a CI workflow (not yet run on GitHub) | [ci.yml](../.github/workflows/ci.yml) |
+
+## P1: before a shared server
+
+1. **Isolate the workers' network.** The workers share a network with PostgreSQL and a Redis that has no password. A browser exploit would reach both, because the proxy only controls the browser. Put the workers behind an egress firewall, and give Redis a password.
+2. **Add TLS and login limits.** `APP_PASSWORD` is one shared secret with no rate limit. Put a reverse proxy with TLS and rate limiting in front, or use single sign-on there.
+3. **Back up the data.** Nothing backs up PostgreSQL or `.local`. Schedule both, and test a restore.
+4. **Delete old data.** Screenshots, reports, projects and database rows are kept forever, and screenshots can contain personal data. Add a "Delete scan" action and a retention period.
+5. **Install test dependencies once.** Every run downloads packages with `npm install` and no lockfile. It needs the npm registry, takes time, and indirect versions can change. Build them into the runner image.
+
+## P2: before customers
+
+1. **User accounts and roles**, with each scan owned by a workspace, and a log of who approved what.
+2. **Proof that a target may be tested.** A checkbox is the only control today. Verify the domain with a DNS record or a file.
+3. **Limits per user** on scans, runs and AI spending.
+4. **Monitoring.** Logs are JSON lines on standard output. Add metrics for queue length, scan duration and failure rate, plus alerts and error tracking.
+5. **Worker health checks.** The API and dashboard have them; the workers do not.
+6. **Dependency and image scanning** in CI, and a CI job that builds the images and runs a golden-site scan.
+7. **Privacy terms for the AI provider.** Redaction is best effort and does not catch names or addresses.
+
+## Product gaps
+
+| Gap | Why it matters |
+|---|---|
+| Tests only check that things are visible | They catch missing content but not broken behaviour. Safe interactions, such as opening a menu or an FAQ entry, are the most valuable next step. |
+| No login to the target site | Most staging sites need it |
+| One page per scan | A site needs many scans |
+| Pages that load content late are read too early | The scan reads the page right after it loads. Waiting for it to settle would find more. |
+| No visual comparison or accessibility checks | Both are common reasons to buy a tool like this |
+| No scheduled runs or CI trigger | Regression tests are most useful when they run by themselves |
+| Titles and descriptions cannot be edited in the dashboard | The API already supports it |
+| An approved or excluded scenario cannot be changed back in the dashboard | The API already supports `needs_review` |
+
+## Smaller fixes and optimisations
+
+- **Newer OpenAI models:** the request sends `max_tokens` and `temperature`. Some newer models reject these, so make them configurable.
+- **Scan speed:** browser profiles are inspected one after another. Running them in parallel would shorten scans but needs more memory.
+- **Polling:** the dashboard reloads the full scan every 2.5 seconds. Poll only while a scan or run is active, or push updates.
+- **Image size:** the images contain development dependencies. Next.js standalone output and `pnpm deploy` would shrink them.
+- **Dashboard code:** [page.tsx](../apps/web/app/page.tsx) holds the whole interface in one file. Split it before adding features.
+- **Status values:** statuses are free text in the database. Use enums.
+- **Lint:** `pnpm lint` only runs the type checker. Add ESLint.
+- **WebRTC:** it is not covered by the network proxy. Disable it in the browser.
+- **Leftover file:** `apps/browser-worker/src/tsconfig.json` is an incomplete copy of the real configuration and can be deleted.

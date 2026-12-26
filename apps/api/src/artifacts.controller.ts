@@ -1,4 +1,4 @@
-import { Controller, Get, NotFoundException, Param, Res } from '@nestjs/common';
+import { Controller, Get, NotFoundException, Param, ParseUUIDPipe, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import { artifactPath } from '@aiwta/storage';
 @Controller('artifacts')
 export class ArtifactsController {
   @Get(':artifactId/download')
-  async download(@Param('artifactId') artifactId: string, @Res() response: Response) {
+  async download(@Param('artifactId', ParseUUIDPipe) artifactId: string, @Res() response: Response) {
     const artifact = await prisma.evidenceArtifact.findUnique({ where: { id: artifactId } });
     if (!artifact) throw new NotFoundException({ code: 'ARTIFACT_NOT_FOUND', message: 'Artifact not found.' });
     const absolutePath = artifactPath(artifact.storageKey);
@@ -18,6 +18,6 @@ export class ArtifactsController {
     response.setHeader('Content-Type', contentType);
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'private, no-store');
-    response.sendFile(absolutePath);
+    response.sendFile(absolutePath, { dotfiles: 'allow' });
   }
 }

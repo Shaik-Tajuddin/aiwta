@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CreateScanSchema, ScenarioStepSchema, redactSensitiveText } from './index';
+import { CreateScanSchema, ScenarioStepSchema, isAssertableText, redactSensitiveText } from './index';
 
 test('scan input requires explicit authorization and allows only HTTP(S)', () => {
   const valid = { url: 'https://staging.example.test/page', authorizedToTest: true };
@@ -25,4 +25,19 @@ test('redacts common sensitive text and credential query parameters', () => {
   assert.ok(!clean.includes('hidden'));
   assert.ok(!clean.includes('keep-this'));
   assert.ok(clean.includes('public=ok'));
+});
+
+test('redaction keeps the full text and stays fast on large logs', () => {
+  const log = `${'npm output line 12345 - ok.\n'.repeat(45000)}final error`;
+  const started = Date.now();
+  assert.ok(redactSensitiveText(log).endsWith('final error'));
+  redactSensitiveText('a'.repeat(1200000));
+  redactSensitiveText('1 '.repeat(600000));
+  assert.ok(Date.now() - started < 10000, 'redaction took too long');
+});
+
+test('redacted or truncated text is not assertable', () => {
+  assert.equal(isAssertableText('Shop now', 200), true);
+  assert.equal(isAssertableText('Email [redacted-email]', 200), false);
+  assert.equal(isAssertableText('x'.repeat(200), 200), false);
 });

@@ -52,3 +52,26 @@ test('scenario validator preserves evidence-backed headings only', () => {
   assert.match(result[0]!.id, /^[0-9a-f-]{36}$/i);
   assert.equal(result[0]!.steps[0]!.expected, 'Example shop');
 });
+
+test('reads the timeout from coloured Playwright output and from toHaveTitle(expected)', () => {
+  assert.equal(explicitAssertionTimeoutMs('Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoBeVisible\u001b[2m()\u001b[22m failed\n\nTimeout: 5000ms'), 5000);
+  assert.equal(explicitAssertionTimeoutMs('Error: expect(page).toHaveTitle(expected) failed\n\nTimeout: 5000ms'), 5000);
+});
+
+test('never offers redacted, truncated or unverified text as a check', () => {
+  const page: PageObservation = { ...observation, title: 'Mail [redacted-email]', headings: [{ level: 1, text: 'h'.repeat(300), evidenceId: 'long' }, { level: 2, text: 'Hidden', locatorVerified: false, evidenceId: 'unverified' }] };
+  assert.deepEqual(buildMockScenarios({ observations: [page] }).map((item) => item.steps[0]!.expected), ['Shop now']);
+});
+
+test('limits a step to the browser profiles where the text was observed', () => {
+  const mobile: PageObservation = { ...observation, id: 'o2', viewportProjectId: 'mobile-chromium', title: null, headings: [], elements: [{ ...observation.elements[0]!, id: 'm1', evidenceId: 'mobile-menu', accessibleName: 'Menu' }] };
+  const [base] = buildMockScenarios({ observations: [observation] });
+  const step = { kind: 'button_visible' as const, expected: 'Menu', evidenceId: 'mobile-menu', viewportProjectIds: ['desktop-chromium' as const, 'mobile-chromium' as const] };
+  const [result] = validateGeneratedScenarios({ scenarios: [{ ...base!, steps: [step], evidenceIds: ['mobile-menu'] }] }, [observation, mobile]);
+  assert.deepEqual(result!.steps[0]!.viewportProjectIds, ['mobile-chromium']);
+});
+
+test('headings in non-Latin scripts keep separate scenarios', () => {
+  const page: PageObservation = { ...observation, title: null, elements: [], headings: [{ level: 1, text: 'مرحبا', evidenceId: 'a' }, { level: 2, text: '製品', evidenceId: 'b' }] };
+  assert.equal(buildMockScenarios({ observations: [page] }).length, 2);
+});

@@ -1,11 +1,20 @@
 import { randomUUID } from 'node:crypto';
-import { createWriteStream, promises as fs } from 'node:fs';
+import { createWriteStream, promises as fs, readFileSync } from 'node:fs';
 import path from 'node:path';
 import archiver from 'archiver';
 import { TestScenarioSchema, type TestScenario, type ViewportProjectId } from '@aiwta/contracts';
 import { localRoot, projectPath, resolveInside } from '@aiwta/storage';
 
-export const GENERATOR_VERSION = '0.1.0';
+export const GENERATOR_VERSION = '0.2.0';
+
+/** The compiled security package, so exported projects enforce exactly the same network policy as the app. */
+function networkPolicySource(): Record<string, string> {
+  const compiled = require.resolve('@aiwta/security');
+  return {
+    'tests/network-policy.js': readFileSync(compiled, 'utf8').replace(/\n\/\/# sourceMappingURL=.*\s*$/, '\n'),
+    'tests/network-policy.d.ts': readFileSync(compiled.replace(/\.js$/, '.d.ts'), 'utf8')
+  };
+}
 
 function safeProjectName(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'generated-playwright-project';
@@ -22,11 +31,15 @@ function scenarioSource(scenarios: TestScenario[]): string {
 }
 
 function generatedSpec(): string {
-  return `import { test, expect } from './fixtures';
+  return `import type { Locator } from '@playwright/test';
+import { test, expect } from './fixtures';
 import scenarios from './scenarios.json';
 
 type Step = { kind: 'title_visible' | 'heading_visible' | 'button_visible' | 'link_visible' | 'form_control_visible'; expected: string; evidenceId: string; elementId?: string; viewportProjectIds: string[] };
 type Scenario = { id: string; title: string; scenarioKey: string; steps: Step[]; viewportProjectIds: string[] };
+
+// A name may legitimately appear more than once (header and footer links), so assert on the first visible match.
+const visible = (locator: Locator) => locator.filter({ visible: true }).first();
 
 for (const scenario of scenarios as Scenario[]) {
   test(\`\${scenario.title} [\${scenario.id}]\`, async ({ page }, testInfo) => {
@@ -35,12 +48,12 @@ for (const scenario of scenarios as Scenario[]) {
     if (!baseUrl) throw new Error('Set BASE_URL to the authorized page you want to test.');
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
     for (const step of scenario.steps) {
-      if (!scenario.viewportProjectIds.includes(testInfo.project.name)) continue;
+      if (!step.viewportProjectIds.includes(testInfo.project.name)) continue;
       if (step.kind === 'title_visible') await expect(page).toHaveTitle(step.expected);
-      else if (step.kind === 'heading_visible') await expect(page.getByRole('heading', { name: step.expected, exact: true })).toBeVisible();
-      else if (step.kind === 'button_visible') await expect(page.getByRole('button', { name: step.expected, exact: true })).toBeVisible();
-      else if (step.kind === 'link_visible') await expect(page.getByRole('link', { name: step.expected, exact: true })).toBeVisible();
-      else if (step.kind === 'form_control_visible') await expect(page.getByLabel(step.expected, { exact: true })).toBeVisible();
+      else if (step.kind === 'heading_visible') await expect(visible(page.getByRole('heading', { name: step.expected, exact: true }))).toBeVisible();
+      else if (step.kind === 'button_visible') await expect(visible(page.getByRole('button', { name: step.expected, exact: true }))).toBeVisible();
+      else if (step.kind === 'link_visible') await expect(visible(page.getByRole('link', { name: step.expected, exact: true }))).toBeVisible();
+      else if (step.kind === 'form_control_visible') await expect(visible(page.getByLabel(step.expected, { exact: true }).or(page.getByPlaceholder(step.expected, { exact: true })).or(page.getByTitle(step.expected, { exact: true })))).toBeVisible();
     }
   });
 }
@@ -48,32 +61,19 @@ for (const scenario of scenarios as Scenario[]) {
 }
 
 function generatedFixtures(): string {
-  return `import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
-import ipaddr from 'ipaddr.js';
-import { test as base, expect } from '@playwright/test';
+  return `import { test as base, expect } from '@playwright/test';
+import { startEgressProxy } from './network-policy';
 
-const allowlist = new Set((process.env.DEV_TARGET_ALLOWLIST || '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean));
-async function assertPublicRequest(value: string) {
-  const url = new URL(value);
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Blocked unsupported or credential-bearing URL.');
-  const host = url.hostname.replace(/^\\[|\\]$/g, '').toLowerCase();
-  const port = url.port || (url.protocol === 'https:' ? '443' : '80');
-  if (allowlist.has(\`\${host}:\${port}\`)) return;
-  const addresses = isIP(host) ? [{ address: host }] : await lookup(host, { all: true, verbatim: true }).catch(() => []);
-  if (!addresses.length || addresses.some(({ address }) => ipaddr.parse(address).range() !== 'unicast')) throw new Error('Blocked private, reserved, or unresolved target. Add an exact host:port only for a system you control.');
-}
-
-export const test = base.extend({
-  page: async ({ page }, use) => {
-    await page.route('**/*', async (route) => {
-      const value = route.request().url();
-      if (/^(data|blob|about):/i.test(value)) { await route.continue(); return; }
-      try { await assertPublicRequest(value); await route.continue(); }
-      catch { await route.abort('blockedbyclient'); }
-    });
-    await use(page);
-  }
+// Every browser connection, including redirects, goes through a proxy that refuses private addresses.
+export const test = base.extend<{}, { egressProxy: string }>({
+  egressProxy: [async ({}, use) => {
+    const proxy = await startEgressProxy();
+    await use(proxy.url);
+    await proxy.close();
+  }, { scope: 'worker' }],
+  launchOptions: [async ({ launchOptions, egressProxy }, use) => {
+    await use({ ...launchOptions, proxy: { server: egressProxy } });
+  }, { scope: 'worker' }]
 });
 export { expect };
 `;
@@ -85,13 +85,14 @@ function generatedConfig(): string {
 export default defineConfig({
   testDir: './tests',
   fullyParallel: true,
+  workers: 2,
   forbidOnly: true,
   retries: 0,
   reporter: [['list'], ['json', { outputFile: 'reports/results.json' }], ['html', { outputFolder: 'reports/html', open: 'never' }]],
   outputDir: 'test-results',
   timeout: 30000,
   expect: { timeout: 5000 },
-  use: { actionTimeout: 10000, navigationTimeout: 30000, screenshot: 'only-on-failure', trace: 'retain-on-failure', video: 'retain-on-failure' },
+  use: { actionTimeout: 10000, navigationTimeout: 30000, serviceWorkers: 'block', screenshot: 'only-on-failure', trace: 'retain-on-failure', video: 'retain-on-failure' },
   projects: [
     { name: 'desktop-chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } },
     { name: 'mobile-chromium', use: { ...devices['Pixel 7'] } },
@@ -109,7 +110,8 @@ function projectFiles(projectName: string, scenarios: TestScenario[]): Record<st
     'playwright.config.ts': generatedConfig(),
     'tests/fixtures.ts': generatedFixtures(),
     'tests/generated.spec.ts': generatedSpec(),
-    'scenarios.json': scenarioSource(checked) + '\n',
+    'tests/scenarios.json': scenarioSource(checked) + '\n',
+    ...networkPolicySource(),
     '.env.example': 'BASE_URL=\nDEV_TARGET_ALLOWLIST=\n',
     '.gitignore': 'node_modules/\n.env\nplaywright/.auth/\nplaywright-report/\ntest-results/\nreports/\n',
     'README.md': `# ${projectName}
@@ -131,7 +133,7 @@ $env:DEV_TARGET_ALLOWLIST = "127.0.0.1:3010"
 npm test
 \`\`\`
 
-The generated project does not load \`.env\` automatically; set variables in the shell or use a dotenv loader you trust. These tests use visible browser evidence from one scan. They do not assert hidden business rules. Review each scenario and its evidence before using it against a live system. No credentials, cookies, or live auth state are included. Browser requests are checked against a private-address policy; set \`DEV_TARGET_ALLOWLIST\` only for exact local targets you control.
+The generated project does not load \`.env\` automatically; set variables in the shell or use a dotenv loader you trust. These tests use visible browser evidence from one scan. They do not assert hidden business rules. Review each scenario and its evidence before using it against a live system. No credentials, cookies, or live auth state are included. All browser traffic goes through a local proxy (\`tests/network-policy.js\`) that refuses private addresses, including after redirects; set \`DEV_TARGET_ALLOWLIST\` only for exact local targets you control.
 `,
     'manifest.json': JSON.stringify({ generatorVersion: GENERATOR_VERSION, createdAt: new Date().toISOString(), scenarioIds: checked.map((scenario) => scenario.id), sourceUrlIncluded: false }, null, 2) + '\n'
   };

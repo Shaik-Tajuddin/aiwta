@@ -217,13 +217,14 @@ export class RepairsService {
     if (!scenarioId || !['desktop-chromium', 'mobile-chromium', 'mobile-webkit'].includes(proposal.projectName)) {
       throw new BadRequestException({ code: 'REPAIR_RERUN_FILTER_INVALID', message: 'The failed test could not be safely scoped to a single generated scenario and browser project.' });
     }
-    const run = await prisma.testRun.create({
-      data: {
-        projectId: proposal.appliedProject.id, status: 'QUEUED', testFilter: `\\[${scenarioId}\\]`, projectFilter: proposal.projectName
-      }
+    const appliedProjectId = proposal.appliedProject.id;
+    const run = await prisma.$transaction(async (transaction) => {
+      const claimed = await transaction.generatedProject.updateMany({ where: { id: appliedProjectId, status: { notIn: ['QUEUED', 'RUNNING'] } }, data: { status: 'QUEUED' } });
+      if (claimed.count === 0) throw new BadRequestException({ code: 'PROJECT_NOT_READY', message: 'This project version already has an active execution.' });
+      const created = await transaction.testRun.create({ data: { projectId: appliedProjectId, status: 'QUEUED', testFilter: `\\[${scenarioId}\\]`, projectFilter: proposal.projectName } });
+      await transaction.repairProposal.update({ where: { id: proposal.id }, data: { status: 'RERUN_QUEUED', rerunId: created.id } });
+      return created;
     });
-    await prisma.repairProposal.update({ where: { id: proposal.id }, data: { status: 'RERUN_QUEUED', rerunId: run.id } });
-    await prisma.generatedProject.update({ where: { id: proposal.appliedProject.id }, data: { status: 'QUEUED' } });
     try { await this.queues.enqueueTestRun(run.id); }
     catch {
       await prisma.testRun.update({ where: { id: run.id }, data: { status: 'FAILED', completedAt: new Date(), summary: { failureMessage: 'Could not enqueue the bounded repair rerun.' } } });

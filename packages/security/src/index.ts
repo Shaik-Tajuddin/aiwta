@@ -1,5 +1,6 @@
 import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import http from 'node:http';
+import { connect, isIP, type AddressInfo, type Socket } from 'node:net';
 import ipaddr from 'ipaddr.js';
 
 export class TargetPolicyError extends Error {
@@ -26,6 +27,11 @@ export function isPublicAddress(address: string): boolean {
 }
 
 export async function validateTargetUrl(input: string, options: TargetPolicyOptions = {}): Promise<URL> {
+  return (await resolveTarget(input, options)).url;
+}
+
+/** Validates a URL and returns the address to connect to, so that a second DNS lookup cannot change the answer. */
+async function resolveTarget(input: string, options: TargetPolicyOptions): Promise<{ url: URL; address: string }> {
   let url: URL;
   try { url = new URL(input); } catch { throw new TargetPolicyError('Enter a valid absolute URL.'); }
   if (!['http:', 'https:'].includes(url.protocol)) throw new TargetPolicyError('Only HTTP and HTTPS targets are supported.');
@@ -37,7 +43,7 @@ export async function validateTargetUrl(input: string, options: TargetPolicyOpti
   const explicitlyAllowed = configured.has(hostPort);
   const isLocalName = host === 'localhost' || host.endsWith('.localhost') || host === 'host.docker.internal' || host === 'golden-site';
   if (isLocalName && !explicitlyAllowed) throw new TargetPolicyError('Local targets are blocked unless the exact host/port is allowlisted.');
-  if (explicitlyAllowed) return url;
+  if (explicitlyAllowed) return { url, address: host };
 
   const literalVersion = isIP(host);
   const addresses = literalVersion ? [{ address: host }] : await lookup(host, { all: true, verbatim: true }).catch(() => []);
@@ -45,7 +51,67 @@ export async function validateTargetUrl(input: string, options: TargetPolicyOpti
   for (const result of addresses) {
     if (!isPublicAddress(result.address)) throw new TargetPolicyError('The target resolves to a private, reserved, or non-routable address.');
   }
-  return url;
+  // Prefer IPv4: containers often have no IPv6 route.
+  return { url, address: (addresses.find((result) => isIP(result.address) === 4) ?? addresses[0]!).address };
+}
+
+export interface EgressProxy { url: string; close: () => Promise<void>; }
+
+/** Forward proxy for the browser. It sees every connection, including redirects, subresources and WebSockets. */
+export async function startEgressProxy(options: TargetPolicyOptions & { onBlocked?: (host: string) => void } = {}): Promise<EgressProxy> {
+  const sockets = new Set<Socket>();
+  const track = (socket: Socket) => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); socket.on('error', () => socket.destroy()); };
+  const server = http.createServer(async (request, response) => {
+    let target: { url: URL; address: string };
+    try { target = await resolveTarget(request.url ?? '', options); }
+    catch {
+      options.onBlocked?.(hostOf(request.url ?? ''));
+      response.writeHead(403, { 'content-type': 'text/plain' }).end('Blocked by target policy.');
+      return;
+    }
+    // The browser may have disconnected during the DNS lookup.
+    if (response.destroyed) return;
+    const { 'proxy-connection': _proxyConnection, 'proxy-authorization': _proxyAuthorization, ...headers } = request.headers;
+    const upstream = http.request({ host: target.address, port: target.url.port || 80, method: request.method, path: `${target.url.pathname}${target.url.search}`, headers, agent: false }, (result) => {
+      // The target controls these values, and Node.js throws on invalid ones.
+      try { response.writeHead(result.statusCode ?? 502, result.rawHeaders); }
+      catch { result.destroy(); response.destroy(); return; }
+      result.pipe(response);
+      result.on('error', () => response.destroy());
+    });
+    upstream.on('socket', track);
+    upstream.on('error', () => { if (response.headersSent) response.destroy(); else response.writeHead(502).end(); });
+    response.on('close', () => upstream.destroy());
+    request.pipe(upstream);
+  });
+  server.on('connection', track);
+  server.on('connect', async (request: http.IncomingMessage, client: Socket, head: Buffer) => {
+    client.on('error', () => client.destroy());
+    try {
+      const { url, address } = await resolveTarget(`https://${request.url}`, options);
+      if (client.destroyed) return;
+      const upstream = connect(Number(url.port || 443), address, () => {
+        client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        upstream.write(head);
+        upstream.pipe(client).pipe(upstream);
+      });
+      track(upstream);
+      upstream.on('close', () => client.destroy());
+      client.on('close', () => upstream.destroy());
+    } catch {
+      options.onBlocked?.(hostOf(`https://${request.url}`));
+      client.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+    }
+  });
+  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: () => new Promise((resolve) => { server.close(() => resolve()); for (const socket of sockets) socket.destroy(); })
+  };
+}
+
+function hostOf(value: string): string {
+  try { return new URL(value).host; } catch { return 'invalid-url'; }
 }
 
 export function normalizeUrlForDisplay(value: string): string {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 type ScanListItem = { id: string; url: string; status: string; currentStage: string; createdAt: string; observationCount: number; scenarioCount: number; projectCount: number; errorMessage?: string | null };
 type Scenario = { id: string; scenarioKey: string; title: string; description: string; category: string; priority: string; steps: Array<{ kind: string; expected: string; evidenceId: string; viewportProjectIds: string[] }>; expectedResults: string[]; evidenceIds: string[]; evidenceClass: string; confidence: number; reviewStatus: string; risk: string };
@@ -49,21 +49,37 @@ export default function HomePage() {
   const [notice, setNotice] = useState<{ kind: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [apiReady, setApiReady] = useState(false);
 
-  const refresh = useCallback(async (id = selectedId) => {
+  // The ref lets a slow response notice that another scan was selected in the meantime.
+  const selectedRef = useRef<string | null>(null);
+  const openedNewest = useRef(false);
+  const select = useCallback((id: string | null) => {
+    selectedRef.current = id;
+    setSelectedId(id);
+    setDetail((current) => current?.id === id ? current : null);
+  }, []);
+
+  const refresh = useCallback(async () => {
     try {
       const [list, health] = await Promise.all([api<ScanListItem[]>('/scans'), api<{ status: string }>('/health')]);
       setScans(list);
       setApiReady(health.status === 'ok');
-      if (id) setDetail(await api<ScanDetail>(`/scans/${id}`));
-      else if (list[0]) { setSelectedId(list[0].id); setDetail(await api<ScanDetail>(`/scans/${list[0].id}`)); }
+      if (!openedNewest.current) {
+        openedNewest.current = true;
+        if (!selectedRef.current && list[0]) select(list[0].id);
+      }
+      const id = selectedRef.current;
+      if (id) {
+        const next = await api<ScanDetail>(`/scans/${id}`);
+        if (selectedRef.current === id) setDetail(next);
+      }
     } catch (error) {
       setApiReady(false);
       if (error instanceof Error && error.message !== 'Failed to fetch') setNotice({ kind: 'error', text: error.message });
     }
-  }, [selectedId]);
+  }, [select]);
 
   useEffect(() => {
-    void refresh(null);
+    void refresh();
     const timer = window.setInterval(() => { void refresh(); }, 2500);
     return () => window.clearInterval(timer);
   }, [refresh]);
@@ -71,7 +87,7 @@ export default function HomePage() {
   const approvedCount = detail?.scenarios.filter((scenario) => scenario.reviewStatus === 'approved').length ?? 0;
   const currentProject = detail?.projects[0];
   const latestRun = detail?.projects.flatMap((project) => project.testRuns).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
-  const scanIsActive = detail ? !['COMPLETED', 'COMPLETED_WITH_ISSUES', 'FAILED', 'CANCELLED', 'SCENARIOS_READY', 'PROJECT_READY'].includes(detail.status) : false;
+  const scanIsActive = detail ? ['CREATED', 'QUEUED', 'INSPECTING', 'GENERATING_SCENARIOS'].includes(detail.status) : false;
 
   async function submitScan(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -81,23 +97,23 @@ export default function HomePage() {
     setBusy(true);
     try {
       const created = await api<{ scanId: string }>('/scans', { method: 'POST', body: JSON.stringify({ url: url.trim(), requirements: requirements.trim(), authorizedToTest: true, viewportProjectIds: viewports }) });
-      setSelectedId(created.scanId);
-      await refresh(created.scanId);
+      select(created.scanId);
+      await refresh();
       setNotice({ kind: 'success', text: 'Scan queued. Browser evidence will appear here as the worker progresses.' });
     } catch (error) { setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Could not create scan.' }); }
     finally { setBusy(false); }
   }
 
-  async function chooseScan(id: string) {
-    setSelectedId(id);
-    try { setDetail(await api<ScanDetail>(`/scans/${id}`)); } catch (error) { setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Could not load scan.' }); }
+  function chooseScan(id: string) {
+    select(id);
+    void refresh();
   }
 
   async function reviewScenario(scenarioId: string, reviewStatus: 'approved' | 'excluded' | 'needs_review') {
     if (!detail) return;
     try {
       await api(`/scans/${detail.id}/scenarios/${scenarioId}`, { method: 'PATCH', body: JSON.stringify({ reviewStatus }) });
-      await refresh(detail.id);
+      await refresh();
       setNotice({ kind: 'success', text: `Scenario marked ${reviewStatus.replace('_', ' ')}.` });
     } catch (error) { setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Could not update scenario.' }); }
   }
@@ -107,7 +123,7 @@ export default function HomePage() {
     setBusy(true);
     try {
       const result = await api<{ downloadUrl: string }>('/scans/' + detail.id + '/generate', { method: 'POST', body: '{}' });
-      await refresh(detail.id);
+      await refresh();
       setNotice({ kind: 'success', text: 'Independent Playwright project generated. You can download it or run the reviewed tests in the isolated worker.' });
       window.history.replaceState({}, '', window.location.pathname);
     } catch (error) { setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Project generation failed.' }); }
@@ -118,7 +134,7 @@ export default function HomePage() {
     setBusy(true);
     try {
       await api(`/projects/${projectId}/execute`, { method: 'POST', body: '{}' });
-      await refresh(detail?.id);
+      await refresh();
       setNotice({ kind: 'success', text: 'Test run queued in the isolated runner.' });
     } catch (error) { setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Could not start test run.' }); }
     finally { setBusy(false); }
@@ -129,7 +145,7 @@ export default function HomePage() {
     setBusy(true);
     try {
       await api<RepairProposal[]>(`/executions/${executionId}/repair-proposals`, { method: 'POST', body: '{}' });
-      await refresh(detail.id);
+      await refresh();
       setNotice({ kind: 'info', text: 'Failure analysis is complete. Any code change requires your explicit review and creates a new project version.' });
     } catch (error) { setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Could not analyze this execution.' }); }
     finally { setBusy(false); }
@@ -140,7 +156,7 @@ export default function HomePage() {
     setBusy(true);
     try {
       await api(`/repair-proposals/${proposalId}/${action}`, { method: 'POST', body: '{}' });
-      await refresh(detail.id);
+      await refresh();
       setNotice({ kind: 'success', text: action === 'approve' ? 'Repair applied to a new project version; the original remains unchanged.' : 'Repair proposal rejected; the original project remains unchanged.' });
     } catch (error) { setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Could not review this repair proposal.' }); }
     finally { setBusy(false); }
@@ -151,7 +167,7 @@ export default function HomePage() {
     setBusy(true);
     try {
       await api(`/repair-proposals/${proposalId}/rerun`, { method: 'POST', body: '{}' });
-      await refresh(detail.id);
+      await refresh();
       setNotice({ kind: 'success', text: 'Queued a bounded rerun of only the affected scenario and browser profile.' });
     } catch (error) { setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Could not queue the bounded repair rerun.' }); }
     finally { setBusy(false); }
@@ -159,7 +175,7 @@ export default function HomePage() {
 
   async function cancelScan() {
     if (!detail) return;
-    try { await api(`/scans/${detail.id}/cancel`, { method: 'POST', body: '{}' }); await refresh(detail.id); setNotice({ kind: 'info', text: 'Cancellation requested.' }); }
+    try { await api(`/scans/${detail.id}/cancel`, { method: 'POST', body: '{}' }); await refresh(); setNotice({ kind: 'info', text: 'Cancellation requested.' }); }
     catch (error) { setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Could not cancel scan.' }); }
   }
 
@@ -175,11 +191,11 @@ export default function HomePage() {
         <div className="brand"><div className="brand-mark">A</div><div><strong>Test Architect</strong><span>LOCAL WORKSPACE</span></div></div>
         <div className="nav-label">WORKSPACE</div>
         <button className="side-link active"><span className="side-icon">▦</span>Overview</button>
-        <button className="side-link" onClick={() => setSelectedId(null)}><span className="side-icon">＋</span>New scan</button>
+        <button className="side-link" onClick={() => select(null)}><span className="side-icon">＋</span>New scan</button>
         <div className="nav-label recent-label">RECENT SCANS <span>{scans.length}</span></div>
         <div className="scan-list">
           {scans.length === 0 && <div className="empty-side">Your completed and active scans will show here.</div>}
-          {scans.map((scan) => <button key={scan.id} className={`scan-list-item ${selectedId === scan.id ? 'selected' : ''}`} onClick={() => void chooseScan(scan.id)}><span className={`tiny-dot ${statusTone(scan.status)}`} /><span className="scan-list-copy"><strong>{scan.url.replace(/^https?:\/\//, '').slice(0, 25)}</strong><small>{stageLabel(scan.status)} · {timeAgo(scan.createdAt)}</small></span></button>)}
+          {scans.map((scan) => <button key={scan.id} className={`scan-list-item ${selectedId === scan.id ? 'selected' : ''}`} onClick={() => chooseScan(scan.id)}><span className={`tiny-dot ${statusTone(scan.status)}`} /><span className="scan-list-copy"><strong>{scan.url.replace(/^https?:\/\//, '').slice(0, 25)}</strong><small>{stageLabel(scan.status)} · {timeAgo(scan.createdAt)}</small></span></button>)}
         </div>
         <div className="sidebar-bottom"><div className={`connection-dot ${apiReady ? 'online' : ''}`} /><div><strong>{apiReady ? 'Local services connected' : 'Waiting for local API'}</strong><small>{apiReady ? 'API · PostgreSQL · Redis' : 'Start infra + API to scan'}</small></div><span className="local-badge">LOCAL</span></div>
       </aside>
@@ -215,7 +231,7 @@ export default function HomePage() {
             <section className="card run-card">
               <div className="card-heading"><div><p className="eyebrow">SCAN PIPELINE</p><h2>{detail ? 'Current scan' : 'Your workspace'}</h2></div>{detail && <span className={`status-pill ${statusTone(detail.status)}`}><span />{stageLabel(detail.status)}</span>}</div>
               {!detail ? <div className="workspace-empty"><div className="empty-illustration"><div className="empty-window"><span /><span /><span /><div className="empty-line" /><div className="empty-line short" /></div><div className="empty-check">✓</div></div><strong>Ready when you are</strong><p>Launch an inspection to capture rendered-page evidence, responsive differences and reviewable scenarios.</p><div className="checklist"><span><i>✓</i> One submitted page only</span><span><i>✓</i> Desktop + mobile observations</span><span><i>✓</i> Human approval before test generation</span></div></div> : <>
-                <div className="selected-url"><span className="url-icon">↗</span><span>{detail.url}</span><button onClick={() => void refresh(detail.id)} aria-label="Refresh scan">↻</button></div>
+                <div className="selected-url"><span className="url-icon">↗</span><span>{detail.url}</span><button onClick={() => void refresh()} aria-label="Refresh scan">↻</button></div>
                 <div className="progress-track"><div className={`progress-fill ${scanIsActive ? 'animated' : ''}`} style={{ width: detail.status === 'QUEUED' ? '8%' : detail.status === 'INSPECTING' ? '34%' : detail.status === 'GENERATING_SCENARIOS' ? '72%' : ['SCENARIOS_READY', 'PROJECT_READY', 'COMPLETED', 'COMPLETED_WITH_ISSUES'].includes(detail.status) ? '100%' : '100%' }} /></div>
                 <div className="pipeline-list">
                   {['QUEUED', 'INSPECTING', 'GENERATING_SCENARIOS', 'SCENARIOS_READY'].map((stage, index) => { const found = detail.stageEvents.some((event) => event.stage === stage && event.status === 'COMPLETED'); const current = detail.currentStage === stage; return <div className={`pipeline-step ${found ? 'done' : current ? 'current' : ''}`} key={stage}><div className="pipeline-marker">{found ? '✓' : index + 1}</div><div className="pipeline-copy"><strong>{stageLabel(stage)}</strong><small>{stage === 'QUEUED' ? 'Queued for an isolated browser worker' : stage === 'INSPECTING' ? `${detail.observations.length} viewport observation(s) captured` : stage === 'GENERATING_SCENARIOS' ? 'Evidence-linked checks are being prepared' : `${detail.scenarios.length} scenarios ready for review`}</small></div>{current && <span className="mini-spinner" />}</div>; })}

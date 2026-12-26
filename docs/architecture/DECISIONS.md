@@ -28,7 +28,11 @@ The AI may interpret redacted, normalized evidence, but does not emit executable
 
 Repair is deliberately much narrower than a general self-healing agent: deterministic diagnosis can propose only an assertion-timeout increase when an approved, evidence-linked locator timed out. The expected value is never changed. A user must approve the patch, it creates a new project version, and only the affected scenario/browser project is rerun. The default maximum is two attempts; other failure classes remain `needs_review`. This keeps the repair workflow present without allowing the model to silently weaken tests.
 
-The API validates the initial URL, and both browser workers inspect each HTTP(S) request and redirect. DNS checks cannot fully prevent rebinding between resolution and connect; production would need an egress proxy/network policy. This MVP is not a safe public service.
+The API validates the initial URL. Browsers then reach the network only through an in-process forward proxy (`packages/security`), because Playwright's request routing does not see redirects. The proxy connects to the address it validated, so a second DNS answer cannot redirect it. Exported projects contain the same compiled module, so the two policies cannot drift apart. This MVP is not a safe public service.
+
+The scan runs each generated locator against the live page and offers only checks that already pass. Redacted or truncated text is never used as an expected value.
+
+The containerised app is single-tenant with one optional shared password. Accounts and roles remain deferred.
 
 ## Deferred
 

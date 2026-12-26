@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { Catch, ExceptionFilter, ArgumentsHost, HttpException, Logger } from '@nestjs/common';
-import { Request, Response } from 'express';
+import { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
 import { prisma } from '@aiwta/database';
 import { redactSensitiveText } from '@aiwta/contracts';
@@ -25,7 +25,16 @@ class SafeApiExceptionFilter implements ExceptionFilter {
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { cors: false });
   app.setGlobalPrefix('api/v1');
-  app.enableCors({ origin: /^https:\/\/[a-z0-9-]+-.*\.e2b\.app$|^http:\/\/(localhost|127\.0\.0\.1):3000$/, credentials: false, methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'] });
+  const appOrigin = new URL(process.env.APP_URL || 'http://localhost:3000').origin;
+  const allowedOrigins = [appOrigin, appOrigin.replace('//localhost', '//127.0.0.1')];
+  // Other websites can send body-less POSTs without a CORS preflight, so reject foreign origins on every write.
+  app.use((request: Request, response: Response, next: NextFunction) => {
+    const origin = request.header('origin');
+    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method) || !origin || allowedOrigins.includes(origin)) { next(); return; }
+    response.status(403).json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: `Open the dashboard at ${appOrigin}, or set APP_URL to the address you use.` } });
+  });
+  app.enableShutdownHooks();
+  app.enableCors({ origin: allowedOrigins, credentials: false, methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'] });
   app.useGlobalFilters(new SafeApiExceptionFilter());
   const port = Number(process.env.API_PORT || 4000);
   try { await prisma.$connect(); }
@@ -33,8 +42,9 @@ async function bootstrap() {
     Logger.error('PostgreSQL is not reachable. Start Docker Compose infrastructure, then retry.', undefined, 'Bootstrap');
     process.exit(1);
   }
-  await app.listen(port, '127.0.0.1');
-  Logger.log(`Local API listening on http://127.0.0.1:${port}/api/v1`, 'Bootstrap');
+  const host = process.env.API_HOST || '127.0.0.1';
+  await app.listen(port, host);
+  Logger.log(`API listening on http://${host}:${port}/api/v1`, 'Bootstrap');
 }
 
 void bootstrap();

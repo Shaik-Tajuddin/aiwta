@@ -21,14 +21,22 @@ export class QueueService implements OnModuleDestroy {
   private readonly browserQueue = new Queue(BROWSER_QUEUE, { connection: connectionFromUrl(process.env.REDIS_URL) });
   private readonly testQueue = new Queue(TEST_QUEUE, { connection: connectionFromUrl(process.env.REDIS_URL) });
 
+  // BullMQ waits for Redis indefinitely, which would leave the request hanging.
+  private async add(queue: Queue, name: string, data: object, options: JobsOptions): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Redis did not respond.')), 5000); });
+    try { await Promise.race([queue.add(name, data, options), timeout]); }
+    finally { clearTimeout(timer); }
+  }
+
   async enqueueScan(scanId: string): Promise<void> {
-    await this.browserQueue.add('inspect-and-scenarios', { scanId }, {
+    await this.add(this.browserQueue, 'inspect-and-scenarios', { scanId }, {
       jobId: `scan-${scanId}`, attempts: 2, backoff: { type: 'exponential', delay: 1500 }, removeOnComplete: 100, removeOnFail: 200
     } satisfies JobsOptions);
   }
 
   async enqueueTestRun(runId: string): Promise<void> {
-    await this.testQueue.add('execute-project', { runId }, {
+    await this.add(this.testQueue, 'execute-project', { runId }, {
       jobId: `run-${runId}`, attempts: 1, removeOnComplete: 100, removeOnFail: 200
     } satisfies JobsOptions);
   }
@@ -40,7 +48,8 @@ export class QueueService implements OnModuleDestroy {
 
   async removeScan(scanId: string): Promise<void> {
     const job = await this.browserQueue.getJob(`scan-${scanId}`);
-    if (job) await job.remove();
+    // A running job is locked and cannot be removed; the worker stops when it sees the CANCELLED status.
+    await job?.remove().catch(() => undefined);
   }
 
   async onModuleDestroy(): Promise<void> {

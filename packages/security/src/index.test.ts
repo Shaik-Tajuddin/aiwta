@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isPublicAddress, validateTargetUrl, TargetPolicyError } from './index';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { isPublicAddress, startEgressProxy, validateTargetUrl, TargetPolicyError } from './index';
 
 test('blocks private, loopback, link-local and reserved addresses', () => {
   for (const ip of ['127.0.0.1', '10.0.0.1', '192.168.1.10', '169.254.169.254', '::1', 'fc00::1', 'fe80::1']) {
@@ -23,4 +25,26 @@ test('allows only exact configured local fixture hosts', async () => {
 
 test('rejects URLs with embedded credentials', async () => {
   await assert.rejects(() => validateTargetUrl('https://user:pass@example.com'), TargetPolicyError);
+});
+
+test('egress proxy reaches allowlisted hosts and refuses private ones, for HTTP and CONNECT', async () => {
+  const origin = http.createServer((_request, response) => response.end('origin'));
+  await new Promise<void>((resolve) => origin.listen(0, '127.0.0.1', resolve));
+  const host = `127.0.0.1:${(origin.address() as AddressInfo).port}`;
+  const send = (proxyUrl: string, method: string, path: string) => new Promise<number>((resolve, reject) => {
+    const request = http.request(proxyUrl, { method, path, agent: false });
+    request.on('response', (response) => { response.resume(); resolve(response.statusCode!); });
+    request.on('connect', (response, socket) => { socket.destroy(); resolve(response.statusCode!); });
+    request.on('error', reject).end();
+  });
+  const blocked: string[] = [];
+  const open = await startEgressProxy({ allowlist: host });
+  const closed = await startEgressProxy({ allowlist: '', onBlocked: (value) => blocked.push(value) });
+  try {
+    assert.equal(await send(open.url, 'GET', `http://${host}/`), 200);
+    assert.equal(await send(open.url, 'CONNECT', host), 200);
+    assert.equal(await send(closed.url, 'GET', `http://${host}/`), 403);
+    assert.equal(await send(closed.url, 'CONNECT', host), 403);
+    assert.deepEqual(blocked, [host, host]);
+  } finally { await open.close(); await closed.close(); origin.closeAllConnections(); origin.close(); }
 });
