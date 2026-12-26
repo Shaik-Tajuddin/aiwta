@@ -2,14 +2,45 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { redactSensitiveText } from '@aiwta/contracts';
 import { buildMockScenarios } from '@aiwta/scenario-engine';
-import { parseScenarios, toSanitizedEvidence } from './index';
+import {
+  assertSafeBaseUrl,
+  AiProviderError,
+  composeScenarioPrompt,
+  DEFAULT_SCENARIO_SYSTEM_PROMPT,
+  parseScenarios,
+  pickAssistantText,
+  resolveReasoningEffort,
+  resolveSystemPrompt,
+  summarizeProviderErrorBody,
+  toSanitizedEvidence,
+} from './index';
 import type { PageObservation } from '@aiwta/contracts';
 
 const observation: PageObservation = {
-  id: 'obs', scanId: 's', viewportProjectId: 'desktop-chromium', requestedUrl: 'https://example.test/account?token=abc',
-  finalUrl: 'https://example.test/account?token=abc', title: 'Contact jane@example.com', titleEvidenceId: 't', capturedAt: new Date().toISOString(),
-  viewport: { width: 1440, height: 900, isMobile: false }, pageStatus: 'loaded', headings: [], landmarks: [],
-  elements: [{ id: 'e', type: 'input', label: 'Phone', placeholder: '555-555-5555', visible: true, enabled: true, evidenceId: 'e1' }], consoleIssues: []
+  id: 'obs',
+  scanId: 's',
+  viewportProjectId: 'desktop-chromium',
+  requestedUrl: 'https://example.test/account?token=abc',
+  finalUrl: 'https://example.test/account?token=abc',
+  title: 'Contact jane@example.com',
+  titleEvidenceId: 't',
+  capturedAt: new Date().toISOString(),
+  viewport: { width: 1440, height: 900, isMobile: false },
+  pageStatus: 'loaded',
+  headings: [],
+  landmarks: [],
+  elements: [
+    {
+      id: 'e',
+      type: 'input',
+      label: 'Phone',
+      placeholder: '555-555-5555',
+      visible: true,
+      enabled: true,
+      evidenceId: 'e1',
+    },
+  ],
+  consoleIssues: [],
 };
 
 test('sanitizes user-visible evidence before it is sent to a provider', () => {
@@ -27,8 +58,21 @@ test('redacts likely secrets from text', () => {
 });
 
 test('oversized evidence stays valid JSON within the limit', () => {
-  const elements = Array.from({ length: 200 }, (_, index) => ({ id: `e${index}`, type: 'link' as const, accessibleName: `Product link ${index}`, visible: true, enabled: true, evidenceId: `ev${index}` }));
-  const output = toSanitizedEvidence([{ ...observation, elements }, { ...observation, elements }], 8000);
+  const elements = Array.from({ length: 200 }, (_, index) => ({
+    id: `e${index}`,
+    type: 'link' as const,
+    accessibleName: `Product link ${index}`,
+    visible: true,
+    enabled: true,
+    evidenceId: `ev${index}`,
+  }));
+  const output = toSanitizedEvidence(
+    [
+      { ...observation, elements },
+      { ...observation, elements },
+    ],
+    8000,
+  );
   assert.ok(output.length <= 8000);
   assert.ok(JSON.parse(output)[0].controls.length > 0);
 });
@@ -36,5 +80,75 @@ test('oversized evidence stays valid JSON within the limit', () => {
 test('keeps valid scenarios and rejects an answer with none', () => {
   const [valid] = buildMockScenarios({ observations: [{ ...observation, title: 'Shop' }] });
   assert.equal(parseScenarios({ scenarios: [valid, { title: 'incomplete' }] }).length, 1);
-  assert.throws(() => parseScenarios({ scenarios: [{ title: 'incomplete' }] }), /scenario contract/);
+  assert.throws(
+    () => parseScenarios({ scenarios: [{ title: 'incomplete' }] }),
+    /scenario contract/,
+  );
+});
+
+test('resolveSystemPrompt prefers override, then env, then built-in default', () => {
+  const previous = process.env.AI_SYSTEM_PROMPT;
+  try {
+    assert.equal(resolveSystemPrompt('  custom override  '), 'custom override');
+    delete process.env.AI_SYSTEM_PROMPT;
+    assert.equal(resolveSystemPrompt(''), DEFAULT_SCENARIO_SYSTEM_PROMPT);
+    process.env.AI_SYSTEM_PROMPT = ' from-env ';
+    assert.equal(resolveSystemPrompt(undefined), 'from-env');
+  } finally {
+    if (previous === undefined) delete process.env.AI_SYSTEM_PROMPT;
+    else process.env.AI_SYSTEM_PROMPT = previous;
+  }
+});
+
+test('composeScenarioPrompt appends operator intent only when present', () => {
+  assert.equal(
+    composeScenarioPrompt('', DEFAULT_SCENARIO_SYSTEM_PROMPT),
+    DEFAULT_SCENARIO_SYSTEM_PROMPT,
+  );
+  const composed = composeScenarioPrompt('Check the 404 heading', 'Base rules.');
+  assert.match(composed, /^Base rules\./);
+  assert.match(composed, /Scenario focus from the operator/);
+  assert.match(composed, /Check the 404 heading/);
+});
+
+test('assertSafeBaseUrl allows local Ollama via host.docker.internal over HTTP', () => {
+  assert.equal(
+    assertSafeBaseUrl('http://host.docker.internal:11434/v1'),
+    'http://host.docker.internal:11434/v1',
+  );
+  assert.equal(assertSafeBaseUrl('http://127.0.0.1:11434/v1'), 'http://127.0.0.1:11434/v1');
+  assert.throws(
+    () => assertSafeBaseUrl('http://example.com/v1'),
+    (error: unknown) => error instanceof AiProviderError && error.code === 'AI_CONFIG_INVALID',
+  );
+});
+
+test('pickAssistantText prefers content and falls back to reasoning fields', () => {
+  assert.equal(pickAssistantText({ content: ' {"ok":true} ' }), '{"ok":true}');
+  assert.equal(pickAssistantText({ content: '', reasoning: '{"a":1}' }), '{"a":1}');
+  assert.equal(pickAssistantText({ content: '   ', reasoning_content: '{"b":2}' }), '{"b":2}');
+  assert.throws(
+    () => pickAssistantText({ content: '' }),
+    (error: unknown) => error instanceof AiProviderError && error.code === 'AI_OUTPUT_EMPTY',
+  );
+});
+
+test('resolveReasoningEffort omits empty or explicit omit values', () => {
+  assert.equal(resolveReasoningEffort(undefined), undefined);
+  assert.equal(resolveReasoningEffort(''), undefined);
+  assert.equal(resolveReasoningEffort('  '), undefined);
+  assert.equal(resolveReasoningEffort('omit'), undefined);
+  assert.equal(resolveReasoningEffort('OMIT'), undefined);
+  assert.equal(resolveReasoningEffort('none'), 'none');
+  assert.equal(resolveReasoningEffort(' low '), 'low');
+});
+
+test('summarizeProviderErrorBody extracts provider message safely', () => {
+  assert.equal(
+    summarizeProviderErrorBody('{"error":{"message":"unsupported reasoning_effort"}}'),
+    'unsupported reasoning_effort',
+  );
+  assert.equal(summarizeProviderErrorBody('{"message":"bad request"}'), 'bad request');
+  assert.equal(summarizeProviderErrorBody('plain failure text'), 'plain failure text');
+  assert.equal(summarizeProviderErrorBody(''), '');
 });

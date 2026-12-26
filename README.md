@@ -35,6 +35,7 @@ corepack prepare pnpm@9.15.9 --activate
 corepack pnpm install
 Copy-Item .env.example .env
 New-Item -ItemType Directory -Force .local | Out-Null
+# Or: corepack pnpm ensure:local-data  (also grants Windows ACLs for Docker workers)
 ```
 
 Edit `.env` before starting services:
@@ -43,10 +44,15 @@ Edit `.env` before starting services:
 2. Put the same password in both `DATABASE_URL` and `DATABASE_URL_DOCKER`.
 3. For a real AI call, set `AI_PROVIDER=openai-compatible`, `AI_BASE_URL` to the provider's API root, `AI_MODEL` to the exact model ID, and `AI_API_KEY` to your key. **Do not put the key in the browser or commit `.env`.**
 4. Leave `AI_PROVIDER=mock` to test the deterministic fixture flow without making paid API calls.
+5. Edit `AI_SYSTEM_PROMPT` in `.env` to change the default scenario-generation system prompt. On **New scan**, use **Your intent** → **Prompt** to compose an editable per-scan override; leave the prompt field blank to keep the `.env` default.
 
 Start the local infrastructure and prepare the database:
 
 ```powershell
+# One-shot: .env (if missing) → infra → migrate/seed → workers → web+API
+corepack pnpm start
+
+# Or the same steps individually:
 corepack pnpm infra:up
 corepack pnpm db:generate
 corepack pnpm db:migrate
@@ -131,10 +137,13 @@ A clean-room ZIP run, report download, and repair rerun are separate acceptance 
 ## Useful commands
 
 ```powershell
+corepack pnpm start                   # Full local bootstrap + web/API
+corepack pnpm dev                     # Web + API only (infra/workers already up)
 corepack pnpm dev:web                 # Dashboard only
 corepack pnpm dev:api                 # API only; requires PostgreSQL and Redis
 corepack pnpm infra:up                # PostgreSQL, Redis, and golden fixture
-corepack pnpm workers:up              # Build and start isolated workers
+corepack pnpm workers:up              # Start/recreate workers (reuses image; picks up .env)
+corepack pnpm workers:build           # Rebuild worker image (deps/Playwright/packages changed)
 corepack pnpm workers:down
 corepack pnpm docker:logs
 corepack pnpm typecheck
@@ -160,7 +169,18 @@ AI_MODEL=your-exact-model-id
 AI_API_KEY=your-secret-key
 ```
 
-For a local HTTP model endpoint, use HTTP only for loopback (`localhost`, `127.0.0.1`, `::1`). A provider running in Docker may require an approved host-gateway URL; use a provider endpoint you control and verify the worker can reach it. The API key is read only by the backend worker. The app records provider/model and token usage when returned, never the key or prompt contents.
+For a local HTTP model endpoint (for example Ollama), HTTP is allowed only for loopback (`localhost`, `127.0.0.1`, `::1`) and Docker Desktop’s host gateway (`host.docker.internal`). Scenario generation runs inside the browser-worker container, so point `AI_BASE_URL` at the host from Docker:
+
+```dotenv
+AI_PROVIDER=openai-compatible
+AI_BASE_URL=http://host.docker.internal:11434/v1
+AI_MODEL=qwen3.5:2b
+AI_API_KEY=ollama
+AI_REQUEST_TIMEOUT_MS=180000
+AI_REASONING_EFFORT=none
+```
+
+Pull the model with `ollama pull qwen3.5:2b`, keep Ollama running on the host, then recreate workers (`corepack pnpm workers:up`) so they pick up `.env`. `AI_API_KEY` is still required; any non-empty dummy value works for Ollama. Set `AI_REASONING_EFFORT=none` for Qwen3.5 so thinking is off and the answer lands in `message.content` (leave it unset for providers that reject that field with HTTP 400). After any AI_* change in `.env`, recreate workers — running containers keep the old env. The API key is read only by the backend worker. The app records provider/model and token usage when returned, never the key or prompt contents.
 
 Only sanitized page observations and your optional requirements are sent to the AI provider. Email-like strings, phone-like strings, long numbers, likely bearer/API secrets, query strings, field values, cookies, and storage state are excluded or redacted. This is best-effort redaction—not a guarantee that all personal data can be identified. Use test/staging content, not customer data.
 
@@ -179,10 +199,12 @@ Only sanitized page observations and your optional requirements are sent to the 
 - **`docker compose` is unavailable:** Start Docker Desktop, wait for its engine, then retry `corepack pnpm infra:up`.
 - **API says PostgreSQL is unavailable:** Check `docker compose ps` and `docker compose logs postgres`; verify the two database URLs and password match.
 - **Scan remains queued:** Check `docker compose logs browser-worker`; confirm `corepack pnpm workers:up` started successfully and Redis is healthy.
+- **`EACCES: permission denied, mkdir '/workspace/.local/...'`:** Docker workers run as `pwuser` (uid 999) against a Windows bind mount. Stop workers (`corepack pnpm workers:down`), run `corepack pnpm ensure:local-data`, recreate the top-level dirs if they are still locked (`artifacts` / `projects` / `private` under `.local`), then `corepack pnpm workers:up`.
 - **Scan reports a blocked URL:** Use an HTTPS public/staging host. Local/private hosts are blocked unless one exact host:port is deliberately added to `DEV_TARGET_ALLOWLIST`.
 - **AI reports a missing model/key:** Set `AI_PROVIDER=openai-compatible`, `AI_BASE_URL`, `AI_MODEL`, and `AI_API_KEY` in `.env`, then restart the worker with `corepack pnpm workers:up`.
 - **The model returns invalid output:** The scenario contract rejects it; no tests are generated from unvalidated output. Check provider compatibility and worker logs, not the API key value.
-- **Browser descriptor error:** Browser-worker/test-runner images and the workspace use Playwright 1.65.2. Rebuild workers with `corepack pnpm workers:up` after dependency changes.
+- **Browser descriptor error:** Both workers share `aiwta-playwright-worker:local` (Playwright 1.65.2, Chromium + WebKit only — no Firefox). Rebuild with `corepack pnpm workers:build` after dependency changes.
+- **`workers:up` feels slow / reinstalls deps:** That only happens on image rebuild. Use `workers:up` for env/restart (no rebuild). Use `workers:build` when lockfile, Dockerfile, packages, or worker source need a new image.
 
 ## Project status
 

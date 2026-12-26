@@ -13,3 +13,11 @@ playwright-report
 .env
 .env.*
 !.env.example
+.agents
+apps/web/**
+!apps/web/package.json
+apps/api/**
+!apps/api/package.json
+*.md
+!README.md
+!AGENTS.md

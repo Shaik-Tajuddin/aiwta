@@ -9,11 +9,11 @@ services:
       POSTGRES_USER: aiwta
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
       interval: 5s
       timeout: 5s
       retries: 20
@@ -22,13 +22,13 @@ services:
   redis:
     image: redis:7.4.2-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ['redis-server', '--appendonly', 'yes']
     ports:
-      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ['CMD', 'redis-cli', 'ping']
       interval: 5s
       timeout: 3s
       retries: 20
@@ -39,35 +39,45 @@ services:
       dockerfile: apps/golden-site/Dockerfile
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${FIXTURE_PORT:-3010}:8080"
+      - '127.0.0.1:${FIXTURE_PORT:-3010}:8080'
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
       interval: 5s
       timeout: 3s
       retries: 10
 
   # The API and both workers share .local, so all three run as the same user and own the folder.
   storage:
-    profiles: ["app", "workers"]
+    profiles: ['app', 'workers']
     image: redis:7.4.2-alpine
-    entrypoint: ["chown", "${APP_UID:-1001}", "/data"]
+    entrypoint: ['chown', '${APP_UID:-1001}', '/data']
     volumes:
       - ./.local:/data
 
   browser-worker:
     stop_grace_period: 4m
-    profiles: ["workers"]
+    profiles: ['workers']
+    image: aiwta-playwright-worker:local
     build:
       context: .
-      dockerfile: infrastructure/docker/browser-worker.Dockerfile
+      dockerfile: infrastructure/docker/playwright-worker.Dockerfile
+    command: ['pnpm', '--filter', '@aiwta/browser-worker', 'start']
     init: true
-    user: "${APP_UID:-1001}"
+    user: '${APP_UID:-1001}'
     mem_limit: 3g
     cpus: 1.5
     # Browsers count every thread; at 256 WebKit was refused new ones and crashed.
     pids_limit: 1024
     shm_size: 512m
     restart: unless-stopped
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
     environment:
       NODE_ENV: production
       HOME: /tmp
@@ -80,10 +90,12 @@ services:
       AI_REQUEST_TIMEOUT_MS: ${AI_REQUEST_TIMEOUT_MS:-60000}
       AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-3000}
       AI_MAX_INPUT_CHARS: ${AI_MAX_INPUT_CHARS:-30000}
+      AI_REASONING_EFFORT: ${AI_REASONING_EFFORT:-}
+      AI_SYSTEM_PROMPT: ${AI_SYSTEM_PROMPT:-}
       LOCAL_DATA_ROOT: /workspace/.local
       DEV_TARGET_ALLOWLIST: ${DEV_TARGET_ALLOWLIST:-golden-site:8080}
-      BROWSER_JOB_TIMEOUT_MS: ${BROWSER_JOB_TIMEOUT_MS:-180000}
       BROWSER_WORKER_CONCURRENCY: ${BROWSER_WORKER_CONCURRENCY:-1}
+      BROWSER_JOB_TIMEOUT_MS: ${BROWSER_JOB_TIMEOUT_MS:-180000}
     volumes:
       - ./.local:/workspace/.local
     depends_on:
@@ -95,16 +107,18 @@ services:
         condition: service_completed_successfully
     security_opt:
       - no-new-privileges:true
-    cap_drop: ["ALL"]
+    cap_drop: ['ALL']
 
   test-runner:
     stop_grace_period: 7m
-    profiles: ["workers"]
+    profiles: ['workers']
+    image: aiwta-playwright-worker:local
     build:
       context: .
-      dockerfile: infrastructure/docker/test-runner.Dockerfile
+      dockerfile: infrastructure/docker/playwright-worker.Dockerfile
+    command: ['pnpm', '--filter', '@aiwta/test-runner', 'start']
     init: true
-    user: "${APP_UID:-1001}"
+    user: '${APP_UID:-1001}'
     mem_limit: 3g
     cpus: 1.5
     # Browsers count every thread; at 256 WebKit was refused new ones and crashed.
@@ -130,16 +144,23 @@ services:
         condition: service_completed_successfully
     security_opt:
       - no-new-privileges:true
-    cap_drop: ["ALL"]
+    cap_drop: ['ALL']
 
   # The "app" profile runs the dashboard and API in containers. For development, use "pnpm dev" instead.
   migrate:
-    profiles: ["app"]
+    profiles: ['app']
     image: aiwta-app
     build: &app-build
       context: .
       dockerfile: infrastructure/docker/app.Dockerfile
-    command: ["packages/database/node_modules/.bin/prisma", "migrate", "deploy", "--schema", "packages/database/prisma/schema.prisma"]
+    command:
+      [
+        'packages/database/node_modules/.bin/prisma',
+        'migrate',
+        'deploy',
+        '--schema',
+        'packages/database/prisma/schema.prisma',
+      ]
     environment:
       DATABASE_URL: ${DATABASE_URL_DOCKER:?Set DATABASE_URL_DOCKER in .env}
     depends_on:
@@ -147,12 +168,12 @@ services:
         condition: service_healthy
 
   api:
-    profiles: ["app"]
-    user: "${APP_UID:-1001}"
+    profiles: ['app']
+    user: '${APP_UID:-1001}'
     image: aiwta-app
     build: *app-build
     init: true
-    command: ["node", "apps/api/dist/main.js"]
+    command: ['node', 'apps/api/dist/main.js']
     mem_limit: 1g
     restart: unless-stopped
     environment:
@@ -175,20 +196,34 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
       interval: 10s
       timeout: 5s
       retries: 12
     security_opt:
       - no-new-privileges:true
-    cap_drop: ["ALL"]
+    cap_drop: ['ALL']
 
   web:
-    profiles: ["app"]
+    profiles: ['app']
     image: aiwta-app
     build: *app-build
     init: true
-    command: ["node", "apps/web/node_modules/next/dist/bin/next", "start", "apps/web", "--hostname", "0.0.0.0"]
+    command:
+      [
+        'node',
+        'apps/web/node_modules/next/dist/bin/next',
+        'start',
+        'apps/web',
+        '--hostname',
+        '0.0.0.0',
+      ]
     mem_limit: 1g
     restart: unless-stopped
     environment:
@@ -197,9 +232,15 @@ services:
       WEB_BIND: ${WEB_BIND:-127.0.0.1}
     ports:
       # Put a TLS reverse proxy in front and set APP_PASSWORD before publishing beyond this machine.
-      - "${WEB_BIND:-127.0.0.1}:${PORT:-3000}:3000"
+      - '${WEB_BIND:-127.0.0.1}:${PORT:-3000}:3000'
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))",
+        ]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -208,7 +249,7 @@ services:
         condition: service_healthy
     security_opt:
       - no-new-privileges:true
-    cap_drop: ["ALL"]
+    cap_drop: ['ALL']
 
 volumes:
   postgres_data:

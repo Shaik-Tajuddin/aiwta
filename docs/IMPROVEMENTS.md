@@ -6,27 +6,27 @@ This lists what the app still needs, in order of importance. The bugs from the c
 
 ## Is it ready to deploy?
 
-| Use | Ready? | What it takes |
-|---|---|---|
-| One person, on their own machine | Yes | `pnpm app:up`; see the [README](../README.md) |
+| Use                                       | Ready?      | What it takes                                                              |
+| ----------------------------------------- | ----------- | -------------------------------------------------------------------------- |
+| One person, on their own machine          | Yes         | `pnpm app:up`; see the [README](../README.md)                              |
 | A small trusted team, on a private server | After setup | Set `APP_PASSWORD` and `APP_URL`, put TLS in front, and do P1 items 1 to 3 |
-| Customers or the public internet | **No** | All of P1 and P2, plus an external security test |
+| Customers or the public internet          | **No**      | All of P1 and P2, plus an external security test                           |
 
 The app opens web pages that other people control. That makes network isolation (P1 item 1) the most important remaining gap.
 
 ## Added in this round
 
-| Improvement | Where |
-|---|---|
-| The whole app runs in containers, with migrations applied automatically | [docker-compose.yml](../docker-compose.yml), [app.Dockerfile](../infrastructure/docker/app.Dockerfile) |
-| Optional shared password; a published port without one refuses every request | [middleware.ts](../apps/web/middleware.ts) |
-| Writes from other websites are refused | [main.ts](../apps/api/src/main.ts) |
-| All browser traffic passes through a proxy that blocks private addresses | [security/src/index.ts](../packages/security/src/index.ts) |
-| Every offered check has already passed against the live page during the scan | [inspect.ts](../apps/browser-worker/src/inspect.ts) |
-| Runs whose worker died or whose job was lost are closed automatically | [test-runner/src/main.ts](../apps/test-runner/src/main.ts) |
-| A page stuck in a script can no longer hold the scan worker | [inspect.ts](../apps/browser-worker/src/inspect.ts) |
-| Host ports are configurable, so the app can run next to other projects | [.env.example](../.env.example) |
-| Tests that use real browsers, and a CI workflow (not yet run on GitHub) | [ci.yml](../.github/workflows/ci.yml) |
+| Improvement                                                                  | Where                                                                                                  |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| The whole app runs in containers, with migrations applied automatically      | [docker-compose.yml](../docker-compose.yml), [app.Dockerfile](../infrastructure/docker/app.Dockerfile) |
+| Optional shared password; a published port without one refuses every request | [middleware.ts](../apps/web/middleware.ts)                                                             |
+| Writes from other websites are refused                                       | [main.ts](../apps/api/src/main.ts)                                                                     |
+| All browser traffic passes through a proxy that blocks private addresses     | [security/src/index.ts](../packages/security/src/index.ts)                                             |
+| Every offered check has already passed against the live page during the scan | [inspect.ts](../apps/browser-worker/src/inspect.ts)                                                    |
+| Runs whose worker died or whose job was lost are closed automatically        | [test-runner/src/main.ts](../apps/test-runner/src/main.ts)                                             |
+| A page stuck in a script can no longer hold the scan worker                  | [inspect.ts](../apps/browser-worker/src/inspect.ts)                                                    |
+| Host ports are configurable, so the app can run next to other projects       | [.env.example](../.env.example)                                                                        |
+| Tests that use real browsers, and a CI workflow (not yet run on GitHub)      | [ci.yml](../.github/workflows/ci.yml)                                                                  |
 
 ## P1: before a shared server
 
@@ -48,16 +48,16 @@ The app opens web pages that other people control. That makes network isolation 
 
 ## Product gaps
 
-| Gap | Why it matters |
-|---|---|
-| Tests only check that things are visible | They catch missing content but not broken behaviour. Safe interactions, such as opening a menu or an FAQ entry, are the most valuable next step. |
-| No login to the target site | Most staging sites need it |
-| One page per scan | A site needs many scans |
-| Pages that load content late are read too early | The scan reads the page right after it loads. Waiting for it to settle would find more. |
-| No visual comparison or accessibility checks | Both are common reasons to buy a tool like this |
-| No scheduled runs or CI trigger | Regression tests are most useful when they run by themselves |
-| Titles and descriptions cannot be edited in the dashboard | The API already supports it |
-| An approved or excluded scenario cannot be changed back in the dashboard | The API already supports `needs_review` |
+| Gap                                                                      | Why it matters                                                                                                                                   |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Tests only check that things are visible                                 | They catch missing content but not broken behaviour. Safe interactions, such as opening a menu or an FAQ entry, are the most valuable next step. |
+| No login to the target site                                              | Most staging sites need it                                                                                                                       |
+| One page per scan                                                        | A site needs many scans                                                                                                                          |
+| Pages that load content late are read too early                          | The scan reads the page right after it loads. Waiting for it to settle would find more.                                                          |
+| No visual comparison or accessibility checks                             | Both are common reasons to buy a tool like this                                                                                                  |
+| No scheduled runs or CI trigger                                          | Regression tests are most useful when they run by themselves                                                                                     |
+| Titles and descriptions cannot be edited in the dashboard                | The API already supports it                                                                                                                      |
+| An approved or excluded scenario cannot be changed back in the dashboard | The API already supports `needs_review`                                                                                                          |
 
 ## Smaller fixes and optimisations
 

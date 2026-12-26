@@ -3,12 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "tsc -p tsconfig.json && node dist/main.js",
+    "dev": "tsx watch src/main.ts",
     "start": "node dist/main.js",
     "build": "tsc -p tsconfig.json",
     "lint": "tsc -p tsconfig.json --noEmit",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.json && node --test \"dist/*.test.js\""
+    "test": "tsx --test \"src/*.test.ts\""
   },
   "dependencies": {
     "@aiwta/code-generator": "workspace:*",
@@ -23,6 +23,7 @@
     "@playwright/test": "1.65.2",
     "@types/node": "20.17.30",
     "ipaddr.js": "2.2.0",
+    "tsx": "4.20.6",
     "typescript": "5.9.3"
   }
 }

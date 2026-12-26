@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ScansService } from './scans.service';
 
 @Controller('scans')
@@ -6,23 +6,56 @@ export class ScansController {
   constructor(private readonly scans: ScansService) {}
 
   @Post()
-  create(@Body() body: unknown) { return this.scans.createScan(body); }
+  create(@Body() body: unknown) {
+    return this.scans.createScan(body);
+  }
+
+  @Post('compose-prompt')
+  composePrompt(@Body() body: unknown) {
+    return this.scans.composePrompt(body);
+  }
 
   @Get()
-  list() { return this.scans.listScans(); }
+  list() {
+    return this.scans.listScans();
+  }
 
   @Get(':scanId')
-  get(@Param('scanId', ParseUUIDPipe) scanId: string) { return this.scans.getScan(scanId); }
+  get(@Param('scanId', ParseUUIDPipe) scanId: string) {
+    return this.scans.getScan(scanId);
+  }
 
   @Get(':scanId/scenarios')
-  scenarios(@Param('scanId', ParseUUIDPipe) scanId: string) { return this.scans.getScenarios(scanId); }
+  scenarios(@Param('scanId', ParseUUIDPipe) scanId: string) {
+    return this.scans.getScenarios(scanId);
+  }
 
   @Patch(':scanId/scenarios/:scenarioId')
-  review(@Param('scanId', ParseUUIDPipe) scanId: string, @Param('scenarioId', ParseUUIDPipe) scenarioId: string, @Body() body: unknown) { return this.scans.reviewScenario(scanId, scenarioId, body); }
+  review(
+    @Param('scanId', ParseUUIDPipe) scanId: string,
+    @Param('scenarioId', ParseUUIDPipe) scenarioId: string,
+    @Body() body: unknown,
+  ) {
+    return this.scans.reviewScenario(scanId, scenarioId, body);
+  }
 
   @Post(':scanId/generate')
-  generate(@Param('scanId', ParseUUIDPipe) scanId: string) { return this.scans.generateProject(scanId); }
+  generate(@Param('scanId', ParseUUIDPipe) scanId: string) {
+    return this.scans.generateProject(scanId);
+  }
 
   @Post(':scanId/cancel')
-  cancel(@Param('scanId', ParseUUIDPipe) scanId: string) { return this.scans.cancelScan(scanId); }
+  cancel(@Param('scanId', ParseUUIDPipe) scanId: string) {
+    return this.scans.cancelScan(scanId);
+  }
+
+  @Post(':scanId/rescan')
+  rescan(@Param('scanId', ParseUUIDPipe) scanId: string) {
+    return this.scans.rescanScan(scanId);
+  }
+
+  @Delete(':scanId')
+  remove(@Param('scanId', ParseUUIDPipe) scanId: string) {
+    return this.scans.deleteScan(scanId);
+  }
 }

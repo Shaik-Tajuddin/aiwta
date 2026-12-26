@@ -8,31 +8,31 @@ The request was to fix all 25 code review issues, record in that file whether ea
 
 ## Where we are
 
-| Step | Status |
-|---|---|
-| 25 review findings | Done; how each was checked is in [CODE_REVIEW.md](../CODE_REVIEW.md) |
-| 10 extra problems found on the way | Done; listed in the same file |
-| Full flow in Docker with the mock AI provider | Passing: 28 passed, 8 skipped by design, 0 failed |
-| Improvements list | Done: [IMPROVEMENTS.md](../IMPROVEMENTS.md) |
-| Usable on one machine | Done: `pnpm app:up` |
-| Usable on a shared server | **Needs setup**: TLS, password, network isolation, backups (P1 in IMPROVEMENTS.md) |
-| Ready for customers | **No**: accounts, limits and monitoring do not exist (P2) |
-| Real AI provider | **Not checked** |
-| Merge into `develop` | **Blocked**: conflicts in 28 files |
+| Step                                          | Status                                                                             |
+| --------------------------------------------- | ---------------------------------------------------------------------------------- |
+| 25 review findings                            | Done; how each was checked is in [CODE_REVIEW.md](../CODE_REVIEW.md)               |
+| 10 extra problems found on the way            | Done; listed in the same file                                                      |
+| Full flow in Docker with the mock AI provider | Passing: 28 passed, 8 skipped by design, 0 failed                                  |
+| Improvements list                             | Done: [IMPROVEMENTS.md](../IMPROVEMENTS.md)                                        |
+| Usable on one machine                         | Done: `pnpm app:up`                                                                |
+| Usable on a shared server                     | **Needs setup**: TLS, password, network isolation, backups (P1 in IMPROVEMENTS.md) |
+| Ready for customers                           | **No**: accounts, limits and monitoring do not exist (P2)                          |
+| Real AI provider                              | **Not checked**                                                                    |
+| Merge into `develop`                          | **Blocked**: conflicts in 28 files                                                 |
 
 ## What is done
 
-| Area | Change |
-|---|---|
-| `packages/security/src/index.ts` | `startEgressProxy`: all browser traffic goes through it, and private addresses are refused |
-| `apps/browser-worker/src/inspect.ts` (new) | Page inspection, moved out of `main.ts`. Runs each future test locator during the scan |
-| `apps/test-runner/src/results.ts` (new) | Reads Playwright's JSON report |
-| `apps/test-runner/src/main.ts` | Clean start for each run, process-group kill, closing of abandoned runs |
-| `packages/code-generator` | Template 0.2.0. Exported projects contain the compiled security package as `tests/network-policy.js` |
-| `apps/api`, `apps/web/app/page.tsx` | Cancel, downloads, run claims, origin check, scan selection |
-| `apps/web/middleware.ts` (new) | `APP_PASSWORD` protection |
-| `docker-compose.yml`, `infrastructure/docker/app.Dockerfile` (new) | `app` profile: migrations, API and dashboard |
-| `.github/workflows/ci.yml` (new) | Type check, test and build; runs on the first push |
+| Area                                                               | Change                                                                                               |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `packages/security/src/index.ts`                                   | `startEgressProxy`: all browser traffic goes through it, and private addresses are refused           |
+| `apps/browser-worker/src/inspect.ts` (new)                         | Page inspection, moved out of `main.ts`. Runs each future test locator during the scan               |
+| `apps/test-runner/src/results.ts` (new)                            | Reads Playwright's JSON report                                                                       |
+| `apps/test-runner/src/main.ts`                                     | Clean start for each run, process-group kill, closing of abandoned runs                              |
+| `packages/code-generator`                                          | Template 0.2.0. Exported projects contain the compiled security package as `tests/network-policy.js` |
+| `apps/api`, `apps/web/app/page.tsx`                                | Cancel, downloads, run claims, origin check, scan selection                                          |
+| `apps/web/middleware.ts` (new)                                     | `APP_PASSWORD` protection                                                                            |
+| `docker-compose.yml`, `infrastructure/docker/app.Dockerfile` (new) | `app` profile: migrations, API and dashboard                                                         |
+| `.github/workflows/ci.yml` (new)                                   | Type check, test and build; runs on the first push                                                   |
 
 Things to know:
 

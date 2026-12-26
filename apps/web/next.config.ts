@@ -6,15 +6,20 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   transpilePackages: ['@aiwta/contracts'],
   async headers() {
-    return [{ source: '/:path*', headers: [
-      { key: 'X-Frame-Options', value: 'DENY' },
-      { key: 'X-Content-Type-Options', value: 'nosniff' },
-      { key: 'Referrer-Policy', value: 'same-origin' }
-    ] }];
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'same-origin' },
+        ],
+      },
+    ];
   },
   async rewrites() {
     return [{ source: '/api/:path*', destination: `${apiOrigin}/api/:path*` }];
-  }
+  },
 };
 
 export default nextConfig;

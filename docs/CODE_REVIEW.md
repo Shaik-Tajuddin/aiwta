@@ -9,48 +9,48 @@ The descriptions below explain each original problem. Line numbers refer to `f06
 
 ## Summary
 
-| # | Area | Problem | Status | How it was checked |
-|---|---|---|---|---|
-| 1 | Generator | Generated projects do not compile | Completed | Exported project compiled and run in a test, and in Docker |
-| 2 | Browser worker | Every scan fails while collecting evidence | Completed | Docker run: scan captured all 3 profiles |
-| 3 | Test runner | Browsers cannot launch in Docker | Completed | Docker run: 28 passed, 0 failed |
-| 4 | Test runner | Test results are never recorded | Completed | Test on a real Playwright report, and in Docker |
-| 5 | API | Screenshot, ZIP and report downloads return 404 | Completed | Docker run: screenshot, ZIP and report downloaded |
-| 6 | Tooling | Shared packages are not built on Windows | Completed | Root scripts run on Windows |
-| 7 | API | API fails to start on the second run | Completed | API built and checked twice in a row, then started |
-| 8 | **Security** | Redirects bypass the private-address policy | Completed | Real-browser test in Chromium and WebKit, and in Docker |
-| 9 | **Security** | Unauthenticated API is reachable from the local network | Completed | Address in the start scripts; password guard probed in Docker |
-| 10 | **Security** | CORS trusts any hyphenated `*.e2b.app` origin | Completed | Docker run: foreign origin gets 403 |
-| 11 | Dashboard | Older scans cannot be kept open | Completed | Checked in a browser on the running app |
-| 12 | API | Cancelling a running scan returns 500 | Completed | Docker run: scan stayed cancelled after the worker finished |
-| 13 | Browser worker | One long link or label fails the scan | Completed | Real-browser test |
-| 14 | AI provider | Large pages fail with a real provider | Completed | Unit test |
-| 15 | AI provider | Prompt omits fields the schema requires | Completed | **Not tested with a real AI provider**; unit test covers partly invalid answers |
-| 16 | Repair | Generated tests carry unknown scenario IDs | Completed | Docker run: repair proposed for the right scenario |
-| 17 | Repair | Real Playwright timeouts are not recognised | Completed | Test on real Playwright errors, and in Docker |
-| 18 | Contracts | Logs are cut to 500 characters | Completed | Unit test on a log of over 1 MB |
-| 19 | Generator | Steps run on the wrong browser profile | Completed | Exported-project test |
-| 20 | Generator | Duplicate elements fail strict mode | Completed | Exported-project test |
-| 21 | Generator | Placeholder-only fields are never found | Completed | Real-browser and exported-project tests |
-| 22 | Browser worker | Redacted text becomes the expected value | Completed | Unit and real-browser tests |
-| 23 | Browser worker | Error pages are scanned as real pages | Completed | Real-browser test, and in Docker |
-| 24 | Test runner | A run can show the previous run's results | Completed | **Fixed, not tested separately** |
-| 25 | Test runner | A late error leaves a project stuck | Completed | Docker run: stuck and lost runs closed, project usable again |
+| #   | Area           | Problem                                                 | Status    | How it was checked                                                              |
+| --- | -------------- | ------------------------------------------------------- | --------- | ------------------------------------------------------------------------------- |
+| 1   | Generator      | Generated projects do not compile                       | Completed | Exported project compiled and run in a test, and in Docker                      |
+| 2   | Browser worker | Every scan fails while collecting evidence              | Completed | Docker run: scan captured all 3 profiles                                        |
+| 3   | Test runner    | Browsers cannot launch in Docker                        | Completed | Docker run: 28 passed, 0 failed                                                 |
+| 4   | Test runner    | Test results are never recorded                         | Completed | Test on a real Playwright report, and in Docker                                 |
+| 5   | API            | Screenshot, ZIP and report downloads return 404         | Completed | Docker run: screenshot, ZIP and report downloaded                               |
+| 6   | Tooling        | Shared packages are not built on Windows                | Completed | Root scripts run on Windows                                                     |
+| 7   | API            | API fails to start on the second run                    | Completed | API built and checked twice in a row, then started                              |
+| 8   | **Security**   | Redirects bypass the private-address policy             | Completed | Real-browser test in Chromium and WebKit, and in Docker                         |
+| 9   | **Security**   | Unauthenticated API is reachable from the local network | Completed | Address in the start scripts; password guard probed in Docker                   |
+| 10  | **Security**   | CORS trusts any hyphenated `*.e2b.app` origin           | Completed | Docker run: foreign origin gets 403                                             |
+| 11  | Dashboard      | Older scans cannot be kept open                         | Completed | Checked in a browser on the running app                                         |
+| 12  | API            | Cancelling a running scan returns 500                   | Completed | Docker run: scan stayed cancelled after the worker finished                     |
+| 13  | Browser worker | One long link or label fails the scan                   | Completed | Real-browser test                                                               |
+| 14  | AI provider    | Large pages fail with a real provider                   | Completed | Unit test                                                                       |
+| 15  | AI provider    | Prompt omits fields the schema requires                 | Completed | **Not tested with a real AI provider**; unit test covers partly invalid answers |
+| 16  | Repair         | Generated tests carry unknown scenario IDs              | Completed | Docker run: repair proposed for the right scenario                              |
+| 17  | Repair         | Real Playwright timeouts are not recognised             | Completed | Test on real Playwright errors, and in Docker                                   |
+| 18  | Contracts      | Logs are cut to 500 characters                          | Completed | Unit test on a log of over 1 MB                                                 |
+| 19  | Generator      | Steps run on the wrong browser profile                  | Completed | Exported-project test                                                           |
+| 20  | Generator      | Duplicate elements fail strict mode                     | Completed | Exported-project test                                                           |
+| 21  | Generator      | Placeholder-only fields are never found                 | Completed | Real-browser and exported-project tests                                         |
+| 22  | Browser worker | Redacted text becomes the expected value                | Completed | Unit and real-browser tests                                                     |
+| 23  | Browser worker | Error pages are scanned as real pages                   | Completed | Real-browser test, and in Docker                                                |
+| 24  | Test runner    | A run can show the previous run's results               | Completed | **Fixed, not tested separately**                                                |
+| 25  | Test runner    | A late error leaves a project stuck                     | Completed | Docker run: stuck and lost runs closed, project usable again                    |
 
 ## Extra problems found while fixing
 
-| Problem | Status | How it was checked |
-|---|---|---|
-| Worker images could not be built, because the Playwright image has no `corepack` | Completed | Images built |
-| The limit of 256 processes made WebKit crash during test runs | Completed | Peak was 329 with the limit at 1024; no crash |
-| The API and workers used different users, so shared files could be unwritable on Linux | Completed | Runs in Docker Desktop; **not tested on a Linux host** |
-| Other websites could trigger actions such as "cancel", because such requests skip CORS checks | Completed | Foreign origin gets 403 |
-| A page stuck in a script blocked the scan worker | Completed | Real-browser test |
-| Two quick clicks could start two runs in one folder | Completed | Second request refused |
-| Starting a run while Redis was down could hang | Completed | Clear error after 5 seconds |
-| A repeated scan job could erase reviewed scenarios | Completed | **Not tested separately** |
-| Headings in non-Latin scripts were merged into one scenario | Completed | Unit test |
-| Fixed ports clashed with other local projects | Completed | Ran next to another project |
+| Problem                                                                                       | Status    | How it was checked                                     |
+| --------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------ |
+| Worker images could not be built, because the Playwright image has no `corepack`              | Completed | Images built                                           |
+| The limit of 256 processes made WebKit crash during test runs                                 | Completed | Peak was 329 with the limit at 1024; no crash          |
+| The API and workers used different users, so shared files could be unwritable on Linux        | Completed | Runs in Docker Desktop; **not tested on a Linux host** |
+| Other websites could trigger actions such as "cancel", because such requests skip CORS checks | Completed | Foreign origin gets 403                                |
+| A page stuck in a script blocked the scan worker                                              | Completed | Real-browser test                                      |
+| Two quick clicks could start two runs in one folder                                           | Completed | Second request refused                                 |
+| Starting a run while Redis was down could hang                                                | Completed | Clear error after 5 seconds                            |
+| A repeated scan job could erase reviewed scenarios                                            | Completed | **Not tested separately**                              |
+| Headings in non-Latin scripts were merged into one scenario                                   | Completed | Unit test                                              |
+| Fixed ports clashed with other local projects                                                 | Completed | Ran next to another project                            |
 
 ## Main flow blockers
 
