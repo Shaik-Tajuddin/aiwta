@@ -15,11 +15,26 @@ import {
   type PageObservation,
   type ViewportProjectId,
 } from '@aiwta/contracts';
-import { startEgressProxy, TargetPolicyError, type TargetPolicyOptions } from '@aiwta/security';
+import {
+  byRole,
+  cutNetwork,
+  formControl,
+  scrollsToAnchor,
+  settle,
+  toggles,
+  type Role,
+} from '@aiwta/code-generator/dist/page-checks';
+import {
+  startEgressProxy,
+  TargetPolicyError,
+  type EgressProxy,
+  type TargetPolicyOptions,
+} from '@aiwta/security';
 import { writeArtifact } from '@aiwta/storage';
 import {
   extractPageExpression,
   prepareFullPageExpression,
+  type ExtractedControl,
   type ExtractedPage,
   type FullPageMetrics,
 } from './page-script';
@@ -34,39 +49,30 @@ export class PageLoadError extends Error {
 
 const cleanText = (value: string, limit: number) => redactSensitiveText(value).slice(0, limit);
 
-/** Must stay identical to the locators in the code generator's spec template. */
-function evidenceLocator(
-  page: Page,
-  kind: 'heading' | 'button' | 'link' | 'control',
-  name: string,
-) {
-  const options = { exact: true };
-  return kind === 'control'
-    ? page
-        .getByLabel(name, options)
-        .or(page.getByPlaceholder(name, options))
-        .or(page.getByTitle(name, options))
-    : page.getByRole(kind, { name, exact: true });
-}
+type LocatorKind = 'control' | Role;
 
 /** Runs the locator a generated test would use, so that only checks that already pass are offered. */
 async function verifyLocators<T extends object>(
   page: Page,
   items: T[],
-  describe: (
-    item: T,
-  ) => { kind: 'heading' | 'button' | 'link' | 'control'; name: string; limit: number } | null,
+  describe: (item: T) => { kind: LocatorKind; name: string; limit: number } | null,
 ): Promise<Array<T & { locatorVerified?: boolean }>> {
   const cache = new Map<string, Promise<boolean>>();
   return Promise.all(
     items.map(async (item): Promise<T & { locatorVerified?: boolean }> => {
       const target = describe(item);
       if (!target) return item;
-      if (!isAssertableText(target.name, target.limit)) return { ...item, locatorVerified: false };
+      // Only landmarks may have no name; they are then located by role alone.
+      if (target.name && !isAssertableText(target.name, target.limit))
+        return { ...item, locatorVerified: false };
       const key = `${target.kind}:${target.name}`;
       let found = cache.get(key);
       if (!found) {
-        found = evidenceLocator(page, target.kind, target.name)
+        found = (
+          target.kind === 'control'
+            ? formControl(page, target.name)
+            : byRole(page, target.kind, target.name)
+        )
           .filter({ visible: true })
           .count()
           .then(
@@ -78,6 +84,56 @@ async function verifyLocators<T extends object>(
       return { ...item, locatorVerified: await found };
     }),
   );
+}
+
+const PROBE_LIMIT = 10;
+const PROBE_ACTION_MS = 1500;
+const PROBE_BUDGET_MS = 20000;
+
+type Behavior = Pick<PageObservation['elements'][number], 'behavior' | 'anchor'>;
+type VerifiedControl = ExtractedControl & { locatorVerified?: boolean };
+
+/** Which menus, FAQ entries and in-page links to try, without repeating a name. */
+function probeCandidates(controls: VerifiedControl[]): VerifiedControl[] {
+  const candidates = new Map<string, VerifiedControl>();
+  for (const control of controls) {
+    const { accessibleName: name, disclosure, anchor } = control;
+    if (!control.visible || !control.enabled) continue;
+    if (!isAssertableText(name, EVIDENCE_TEXT_LIMITS.name)) continue;
+    if (!disclosure && !(anchor && control.type === 'link' && control.locatorVerified)) continue;
+    const key = `${name}:${disclosure ? '' : anchor}`;
+    if (!candidates.has(key)) candidates.set(key, control);
+  }
+  return [...candidates.values()].slice(0, PROBE_LIMIT);
+}
+
+/**
+ * Tries clicks on a page someone owns. `page` is a throwaway copy that is cut off from the network
+ * first, so nothing can be saved or bought and the captured evidence stays untouched. Never throws.
+ */
+async function probeBehaviors(
+  page: Page,
+  proxy: EgressProxy,
+  candidates: VerifiedControl[],
+): Promise<Map<number, Behavior>> {
+  const proven = new Map<number, Behavior>();
+  try {
+    await settle(page);
+    await cutNetwork(page, proxy);
+    page.context().on('page', (popup) => void popup.close().catch(() => undefined));
+    const end = Date.now() + PROBE_BUDGET_MS;
+    for (const { accessibleName: name, disclosure, anchor, index } of candidates) {
+      if (Date.now() > end) break;
+      if (disclosure) {
+        if (await toggles(page, name, PROBE_ACTION_MS).catch(() => false))
+          proven.set(index, { behavior: 'toggles' });
+      } else if (await scrollsToAnchor(page, name, anchor!, PROBE_ACTION_MS).catch(() => false))
+        proven.set(index, { behavior: 'scrolls_to_anchor', anchor: anchor! });
+    }
+  } catch {
+    // The page is unusable for probing; what was proven before still holds.
+  }
+  return proven;
 }
 
 function viewportOptions(id: ViewportProjectId) {
@@ -122,6 +178,7 @@ async function collectObservation(input: {
   viewport: { width: number; height: number; isMobile: boolean };
   pageStatus: 'loaded' | 'partial' | 'failed';
   consoleIssues: string[];
+  probe: (candidates: VerifiedControl[]) => Promise<Map<number, Behavior>>;
 }) {
   const { page, scanId, requestedUrl, viewportProjectId } = input;
   const extracted = await page.evaluate<ExtractedPage>(extractPageExpression);
@@ -151,6 +208,28 @@ async function collectObservation(input: {
         : null,
   );
 
+  const landmarks = await verifyLocators(
+    page,
+    extracted.landmarks.map((item) => ({
+      role: item.role,
+      ...(item.label ? { label: cleanText(item.label, EVIDENCE_TEXT_LIMITS.name) } : {}),
+      evidenceId: `${viewportProjectId}-landmark-${item.index}`,
+    })),
+    (item) => ({
+      kind: item.role as LocatorKind,
+      name: item.label ?? '',
+      limit: EVIDENCE_TEXT_LIMITS.name,
+    }),
+  );
+  const images = await verifyLocators(
+    page,
+    extracted.images.map((image) => ({
+      alt: cleanText(image.alt, EVIDENCE_TEXT_LIMITS.name),
+      evidenceId: `${viewportProjectId}-image-${image.index}`,
+    })),
+    (image) => ({ kind: 'img', name: image.alt, limit: EVIDENCE_TEXT_LIMITS.name }),
+  );
+
   // Observe first: preparing the full-page screenshot changes the page's styles.
   const pageSize = await page
     .evaluate<FullPageMetrics>(prepareFullPageExpression)
@@ -163,6 +242,8 @@ async function collectObservation(input: {
   const screenshotArtifact = screenshot
     ? await writeArtifact(scanId, `screenshot-${viewportProjectId}`, '.png', screenshot)
     : undefined;
+  const candidates = probeCandidates(controls);
+  const behaviors = candidates.length ? await input.probe(candidates) : new Map<number, Behavior>();
   const titleEvidenceId = extracted.title ? `${viewportProjectId}-title` : undefined;
   const model: PageObservation = PageObservationSchema.parse({
     id: randomUUID(),
@@ -176,11 +257,12 @@ async function collectObservation(input: {
     viewport: input.viewport,
     pageStatus: input.pageStatus,
     headings,
-    landmarks: extracted.landmarks.map((item) => ({
-      role: item.role,
-      ...(item.label ? { label: redactSensitiveText(item.label) } : {}),
-      evidenceId: `${viewportProjectId}-landmark-${item.index}`,
-    })),
+    landmarks,
+    images,
+    ...(extracted.language ? { language: cleanText(extracted.language, 35) } : {}),
+    ...(extracted.metaDescription
+      ? { metaDescription: cleanText(extracted.metaDescription, EVIDENCE_TEXT_LIMITS.title) }
+      : {}),
     elements: controls.map((element) => ({
       id: `${viewportProjectId}-element-${element.index}`,
       type: element.type as PageObservation['elements'][number]['type'],
@@ -195,6 +277,7 @@ async function collectObservation(input: {
       ...(element.locatorVerified === undefined
         ? {}
         : { locatorVerified: element.locatorVerified }),
+      ...behaviors.get(element.index),
       evidenceId: `${viewportProjectId}-element-${element.index}`,
     })),
     documentOverflow: extracted.documentOverflow,
@@ -278,7 +361,7 @@ export async function inspectViewport(
       consoleIssues.push(cleanText(error.message, EVIDENCE_TEXT_LIMITS.consoleIssue));
     }
     // Client-side apps render after domcontentloaded, so wait (with a limit) for the page to settle.
-    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => undefined);
+    await settle(page);
     await page
       .locator('body')
       .waitFor({ state: 'visible', timeout: 2000 })
@@ -294,6 +377,14 @@ export async function inspectViewport(
       viewport: { ...rawViewport, isMobile: id !== 'desktop-chromium' },
       pageStatus: status,
       consoleIssues,
+      probe: async (candidates) => {
+        const copy = await browser!.newContext({ ...config.context, serviceWorkers: 'block' });
+        const copyPage = await copy.newPage();
+        const response = await copyPage
+          .goto(requestedUrl, { waitUntil: 'domcontentloaded', timeout: 35000 })
+          .catch(() => null);
+        return response?.ok() ? probeBehaviors(copyPage, proxy, candidates) : new Map();
+      },
     });
   } catch (error) {
     if (expired)

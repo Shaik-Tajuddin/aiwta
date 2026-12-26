@@ -87,6 +87,9 @@ importers:
       '@aiwta/ai-provider':
         specifier: workspace:*
         version: link:../../packages/ai-provider
+      '@aiwta/code-generator':
+        specifier: workspace:*
+        version: link:../../packages/code-generator
       '@aiwta/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -220,6 +223,9 @@ importers:
         specifier: 7.0.1
         version: 7.0.1(bare-buffer@3.7.4)
     devDependencies:
+      '@playwright/test':
+        specifier: 1.65.2
+        version: 1.65.2
       '@types/archiver':
         specifier: 6.0.3
         version: 6.0.3
@@ -251,10 +257,10 @@ importers:
       '@prisma/client':
         specifier: 6.18.0
         version: 6.18.0(prisma@6.18.0(typescript@5.9.3))(typescript@5.9.3)
-    devDependencies:
       prisma:
         specifier: 6.18.0
         version: 6.18.0(typescript@5.9.3)
+    devDependencies:
       tsx:
         specifier: 4.20.6
         version: 4.20.6

@@ -94,6 +94,9 @@ async function resolveTarget(
 
 export interface EgressProxy {
   url: string;
+  /** Closes every connection and refuses new ones until `resume`. */
+  pause: () => void;
+  resume: () => void;
   close: () => Promise<void>;
 }
 
@@ -102,6 +105,13 @@ export async function startEgressProxy(
   options: TargetPolicyOptions & { onBlocked?: (host: string) => void } = {},
 ): Promise<EgressProxy> {
   const sockets = new Set<Socket>();
+  let paused = false;
+  const resolveOpen = async (target: string) => {
+    if (paused) throw new TargetPolicyError('The network is paused.');
+    const resolved = await resolveTarget(target, options);
+    if (paused) throw new TargetPolicyError('The network is paused.');
+    return resolved;
+  };
   const track = (socket: Socket) => {
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
@@ -110,7 +120,7 @@ export async function startEgressProxy(
   const server = http.createServer(async (request, response) => {
     let target: { url: URL; address: string };
     try {
-      target = await resolveTarget(request.url ?? '', options);
+      target = await resolveOpen(request.url ?? '');
     } catch {
       options.onBlocked?.(hostOf(request.url ?? ''));
       response.writeHead(403, { 'content-type': 'text/plain' }).end('Blocked by target policy.');
@@ -157,7 +167,7 @@ export async function startEgressProxy(
   server.on('connect', async (request: http.IncomingMessage, client: Socket, head: Buffer) => {
     client.on('error', () => client.destroy());
     try {
-      const { url, address } = await resolveTarget(`https://${request.url}`, options);
+      const { url, address } = await resolveOpen(`https://${request.url}`);
       if (client.destroyed) return;
       const upstream = connect(Number(url.port || 443), address, () => {
         client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
@@ -178,6 +188,13 @@ export async function startEgressProxy(
   });
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    pause: () => {
+      paused = true;
+      for (const socket of sockets) socket.destroy();
+    },
+    resume: () => {
+      paused = false;
+    },
     close: () =>
       new Promise((resolve) => {
         server.close(() => resolve());

@@ -30,7 +30,7 @@ const scenario: TestScenario = {
   risk: 'read_only',
 };
 
-test('scenario contract only permits read-only assertion steps', () => {
+test('the fixture scenario is read-only', () => {
   assert.equal(scenario.risk, 'read_only');
   assert.ok(
     scenario.steps.every((step) =>
@@ -66,7 +66,8 @@ test('generates a self-contained project ZIP only under local artifact storage',
     );
     const readme = await fs.readFile(path.join(generated.directory, 'README.md'), 'utf8');
     assert.match(spec, /from '\.\/scenarios\.json'/);
-    assert.match(spec, /getByRole/);
+    assert.match(spec, /from '\.\/page-checks'/);
+    assert.ok(generated.fileList.includes('tests/page-checks.js'));
     assert.match(scenarios, /Welcome to the fixture/);
     assert.ok(generated.fileList.includes('playwright.config.ts'));
     assert.ok(generated.fileList.includes('tests/scenarios.json'));

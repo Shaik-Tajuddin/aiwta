@@ -14,10 +14,9 @@ playwright-report
 .env.*
 !.env.example
 .agents
-apps/web/**
-!apps/web/package.json
-apps/api/**
-!apps/api/package.json
+docs
+graphify-out
+.github
 *.md
 !README.md
 !AGENTS.md

@@ -67,7 +67,7 @@ services:
     build:
       context: .
       dockerfile: infrastructure/docker/playwright-worker.Dockerfile
-    command: ['pnpm', '--filter', '@aiwta/browser-worker', 'start']
+    command: ['node', 'apps/browser-worker/dist/main.js']
     init: true
     user: '${APP_UID:-1001}'
     mem_limit: 3g
@@ -110,13 +110,13 @@ services:
     cap_drop: ['ALL']
 
   test-runner:
-    stop_grace_period: 7m
+    stop_grace_period: 10m
     profiles: ['workers']
     image: aiwta-playwright-worker:local
     build:
       context: .
       dockerfile: infrastructure/docker/playwright-worker.Dockerfile
-    command: ['pnpm', '--filter', '@aiwta/test-runner', 'start']
+    command: ['node', 'apps/test-runner/dist/main.js']
     init: true
     user: '${APP_UID:-1001}'
     mem_limit: 3g
@@ -153,6 +153,7 @@ services:
     build: &app-build
       context: .
       dockerfile: infrastructure/docker/app.Dockerfile
+      target: api
     command:
       [
         'packages/database/node_modules/.bin/prisma',
@@ -212,22 +213,18 @@ services:
 
   web:
     profiles: ['app']
-    image: aiwta-app
-    build: *app-build
+    image: aiwta-web
+    build:
+      context: .
+      dockerfile: infrastructure/docker/app.Dockerfile
+      target: web
     init: true
-    command:
-      [
-        'node',
-        'apps/web/node_modules/next/dist/bin/next',
-        'start',
-        'apps/web',
-        '--hostname',
-        '0.0.0.0',
-      ]
     mem_limit: 1g
     restart: unless-stopped
     environment:
       NODE_ENV: production
+      # The standalone server binds to HOSTNAME, which Docker otherwise sets to the container id.
+      HOSTNAME: 0.0.0.0
       APP_PASSWORD: ${APP_PASSWORD:-}
       WEB_BIND: ${WEB_BIND:-127.0.0.1}
     ports:

@@ -116,6 +116,9 @@ export function isAssertableText(text: string, limit: number): boolean {
   return text.trim().length > 0 && text.length < limit && !text.includes('[redacted-');
 }
 
+/** The landmark roles that a scan records and the engine tests. */
+export const LANDMARK_ROLES = ['main', 'navigation', 'banner', 'contentinfo', 'complementary'];
+
 export const ObservationElementSchema = z.object({
   id: z.string().min(1),
   type: z.enum(['button', 'link', 'input', 'textarea', 'select', 'checkbox', 'radio', 'other']),
@@ -130,6 +133,10 @@ export const ObservationElementSchema = z.object({
   required: z.boolean().optional(),
   /** False when the locator a generated test would use did not find this element during the scan. */
   locatorVerified: z.boolean().optional(),
+  /** What clicking this control did during the scan. Set only when the click was tried and undone. */
+  behavior: z.enum(['toggles', 'scrolls_to_anchor']).optional(),
+  /** The `#id` that a `scrolls_to_anchor` link points to. */
+  anchor: z.string().max(200).optional(),
   evidenceId: z.string().min(1),
 });
 export type ObservationElement = z.infer<typeof ObservationElementSchema>;
@@ -160,8 +167,28 @@ export const PageObservationSchema = z.object({
     )
     .max(100),
   landmarks: z
-    .array(z.object({ role: z.string(), label: z.string().optional(), evidenceId: z.string() }))
+    .array(
+      z.object({
+        role: z.string(),
+        label: z.string().optional(),
+        locatorVerified: z.boolean().optional(),
+        evidenceId: z.string(),
+      }),
+    )
     .max(50),
+  images: z
+    .array(
+      z.object({
+        alt: z.string().min(1).max(EVIDENCE_TEXT_LIMITS.name),
+        locatorVerified: z.boolean().optional(),
+        evidenceId: z.string(),
+      }),
+    )
+    .max(50)
+    .default([]),
+  /** Facts from the document itself, such as `<html lang>` and the meta description. */
+  language: z.string().max(35).optional(),
+  metaDescription: z.string().max(EVIDENCE_TEXT_LIMITS.title).optional(),
   elements: z.array(ObservationElementSchema).max(200),
   documentOverflow: z.boolean().optional(),
   consoleIssues: z.array(z.string().max(EVIDENCE_TEXT_LIMITS.consoleIssue)).max(30).default([]),
@@ -178,8 +205,21 @@ export const ScenarioStepSchema = z
       'button_visible',
       'link_visible',
       'form_control_visible',
+      'landmark_visible',
+      'image_visible',
+      'link_target',
+      'field_required',
+      'page_language',
+      'meta_description',
+      'disclosure_toggles',
+      'anchor_scrolls',
     ]),
     expected: z.string().min(1).max(300),
+    /**
+     * The second half of a check. link_target: a path for the same site, otherwise origin and path.
+     * landmark_visible: the ARIA role. anchor_scrolls: the `#id`.
+     */
+    value: z.string().min(1).max(2048).optional(),
     evidenceId: z.string().min(1),
     elementId: z.string().optional(),
     viewportProjectIds: z
@@ -190,6 +230,24 @@ export const ScenarioStepSchema = z
   })
   .strict();
 export type ScenarioStep = z.infer<typeof ScenarioStepSchema>;
+
+/** Checks that click something. Each click was tried and undone during the scan. */
+export const INTERACTIVE_STEP_KINDS: readonly ScenarioStep['kind'][] = [
+  'disclosure_toggles',
+  'anchor_scrolls',
+];
+
+/** The only scenarios that may become executable tests, once a person has approved them. */
+export function isExecutableScenario(
+  scenario: Pick<z.infer<typeof TestScenarioSchema>, 'risk' | 'evidenceClass' | 'steps'>,
+): boolean {
+  if (scenario.steps.some((step) => INTERACTIVE_STEP_KINDS.includes(step.kind)))
+    return scenario.risk === 'reversible' && scenario.evidenceClass === 'transition_verified';
+  return (
+    scenario.risk === 'read_only' &&
+    ['observed', 'transition_verified', 'specification_backed'].includes(scenario.evidenceClass)
+  );
+}
 
 export const TestScenarioSchema = z
   .object({

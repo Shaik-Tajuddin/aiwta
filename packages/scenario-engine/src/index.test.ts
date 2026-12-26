@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildMockScenarios,
+  buildEngineScenarios,
   classifyExecutionFailure,
   explicitAssertionTimeoutMs,
   validateGeneratedScenarios,
 } from './index';
-import type { PageObservation, TestScenario } from '@aiwta/contracts';
+import { isExecutableScenario, type PageObservation, type TestScenario } from '@aiwta/contracts';
 
 const observation: PageObservation = {
   id: 'o1',
@@ -21,6 +21,7 @@ const observation: PageObservation = {
   pageStatus: 'loaded',
   headings: [{ level: 1, text: 'Explore the outdoors', evidenceId: 'heading-1' }],
   landmarks: [],
+  images: [],
   elements: [
     {
       id: 'e1',
@@ -36,8 +37,8 @@ const observation: PageObservation = {
   consoleIssues: [],
 };
 
-test('mock scenario builder uses only observed evidence', () => {
-  const result = buildMockScenarios({ observations: [observation] });
+test('engine scenario builder uses only observed evidence', () => {
+  const result = buildEngineScenarios({ observations: [observation] });
   assert.ok(result.length >= 2);
   assert.ok(
     result.every(
@@ -127,7 +128,7 @@ test('recognizes only explicit timeout failures from supported Playwright expect
 });
 
 test('scenario validator preserves evidence-backed headings only', () => {
-  const [scenario] = buildMockScenarios({ observations: [observation] });
+  const [scenario] = buildEngineScenarios({ observations: [observation] });
   const result = validateGeneratedScenarios({ scenarios: [scenario!] }, [observation]);
   assert.equal(result.length, 1);
   assert.match(result[0]!.id, /^[0-9a-f-]{36}$/i);
@@ -159,7 +160,7 @@ test('never offers redacted, truncated or unverified text as a check', () => {
     ],
   };
   assert.deepEqual(
-    buildMockScenarios({ observations: [page] }).map((item) => item.steps[0]!.expected),
+    buildEngineScenarios({ observations: [page] }).map((item) => item.steps[0]!.expected),
     ['Shop now'],
   );
 });
@@ -175,7 +176,7 @@ test('limits a step to the browser profiles where the text was observed', () => 
       { ...observation.elements[0]!, id: 'm1', evidenceId: 'mobile-menu', accessibleName: 'Menu' },
     ],
   };
-  const [base] = buildMockScenarios({ observations: [observation] });
+  const [base] = buildEngineScenarios({ observations: [observation] });
   const step = {
     kind: 'button_visible' as const,
     expected: 'Menu',
@@ -199,5 +200,130 @@ test('headings in non-Latin scripts keep separate scenarios', () => {
       { level: 2, text: '製品', evidenceId: 'b' },
     ],
   };
-  assert.equal(buildMockScenarios({ observations: [page] }).length, 2);
+  assert.equal(buildEngineScenarios({ observations: [page] }).length, 2);
+});
+
+const rich: PageObservation = {
+  ...observation,
+  language: 'en',
+  metaDescription: 'Gear for hikers',
+  landmarks: [
+    { role: 'main', evidenceId: 'l1' },
+    { role: 'navigation', label: 'Primary', evidenceId: 'l2' },
+  ],
+  images: [{ alt: 'Tent', evidenceId: 'i1' }],
+  elements: [
+    ...observation.elements,
+    {
+      id: 'a',
+      type: 'link',
+      accessibleName: 'Pricing',
+      href: 'https://example.com/pricing',
+      visible: true,
+      enabled: true,
+      behavior: 'scrolls_to_anchor',
+      anchor: '#pricing',
+      evidenceId: 'link-a',
+    },
+    {
+      id: 'm',
+      // As captured for a `summary` element, which has no button role.
+      type: 'other',
+      accessibleName: 'Menu',
+      visible: true,
+      enabled: true,
+      behavior: 'toggles',
+      evidenceId: 'menu',
+    },
+    {
+      id: 'f',
+      type: 'input',
+      label: 'Email',
+      required: true,
+      visible: true,
+      enabled: true,
+      evidenceId: 'email',
+    },
+    {
+      id: 'd1',
+      type: 'link',
+      accessibleName: 'Docs',
+      href: 'https://docs.example.org/a',
+      visible: true,
+      enabled: true,
+      evidenceId: 'd1',
+    },
+    {
+      id: 'd2',
+      type: 'link',
+      accessibleName: 'Docs',
+      href: 'https://docs.example.org/b',
+      visible: true,
+      enabled: true,
+      evidenceId: 'd2',
+    },
+  ],
+};
+
+test('covers every step kind and its own output passes the validator unchanged', () => {
+  const mobile: PageObservation = { ...rich, id: 'o2', viewportProjectId: 'mobile-chromium' };
+  const built = buildEngineScenarios({ observations: [rich, mobile] });
+  const kinds = new Set(built.map((item) => item.steps[0]!.kind));
+  assert.equal(kinds.size, 13);
+  assert.ok(built.length <= 40);
+  assert.equal(new Set(built.map((item) => item.scenarioKey)).size, built.length);
+  assert.ok(built.every((item) => isExecutableScenario(item)));
+  // Two links named "Docs" go to different places, so neither target can be asserted.
+  assert.deepEqual(
+    built
+      .filter((item) => item.steps[0]!.kind === 'link_target')
+      .map((item) => item.steps[0]!.value),
+    ['/pricing'],
+  );
+  const checked = validateGeneratedScenarios({ scenarios: built }, [rich, mobile]);
+  assert.deepEqual(
+    checked.map((item) => ({ ...item, id: '' })),
+    built.map((item) => ({ ...item, id: '' })),
+  );
+});
+
+test('rejects interactions and targets that the scan did not prove', () => {
+  const built = buildEngineScenarios({ observations: [rich] });
+  const base = built.find((item) => item.steps[0]!.kind === 'disclosure_toggles')!;
+  const forge = (step: Partial<TestScenario['steps'][number]>) =>
+    validateGeneratedScenarios(
+      { scenarios: [{ ...base, steps: [{ ...base.steps[0]!, ...step }] }] },
+      [rich],
+    );
+  // "Shop now" was never clicked successfully during the scan.
+  assert.deepEqual(forge({ expected: 'Shop now', evidenceId: 'element-e1', elementId: 'e1' }), []);
+  const target = { kind: 'link_target' as const, expected: 'Pricing', elementId: 'a' };
+  assert.deepEqual(forge({ ...target, evidenceId: 'link-a', value: '/evil' }), []);
+  // A proven click that is not marked reversible is never ready to run.
+  const [readOnly] = validateGeneratedScenarios({ scenarios: [{ ...base, risk: 'read_only' }] }, [
+    rich,
+  ]);
+  assert.equal(readOnly!.reviewStatus, 'needs_review');
+});
+
+test('spare places are shared out, and one noisy kind cannot crowd out the others', () => {
+  const inputs = Array.from({ length: 10 }, (_, index) => ({
+    id: `i${index}`,
+    type: 'input' as const,
+    label: `Field ${index}`,
+    visible: true,
+    enabled: true,
+    evidenceId: `input-${index}`,
+  }));
+  const simple = buildEngineScenarios({ observations: [{ ...observation, elements: inputs }] });
+  assert.equal(simple.filter((item) => item.steps[0]!.kind === 'form_control_visible').length, 10);
+
+  const headings = Array.from({ length: 100 }, (_, index) => ({
+    level: 2,
+    text: `Section ${index}`,
+    evidenceId: `h-${index}`,
+  }));
+  const noisy = buildEngineScenarios({ observations: [{ ...rich, headings }] });
+  assert.equal(noisy.length, 40);
+  assert.equal(new Set(noisy.map((item) => item.steps[0]!.kind)).size, 13);
 });

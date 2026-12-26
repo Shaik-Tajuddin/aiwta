@@ -26,7 +26,8 @@ Skill entrypoints are `.agents/skills/<skill-name>/SKILL.md`. Open that file fir
 - One URL per scan; public/controlled staging only — no product sign-in, crawling, form submission, or external side effects in this cut.
 - Evidence + human approval gate executable generation; do not claim 100% accuracy from a rendered page alone.
 - Keep secrets in backend `.env` only; never put API keys in the browser or commit them.
-- Prefer `AI_PROVIDER=mock` for local acceptance unless a real provider call is required.
+- Prefer `AI_PROVIDER=engine` (built in, no AI) for local acceptance unless a real provider call is required.
+- Clicks are allowed only through `packages/code-generator/src/page-checks.ts`, which cuts the network first.
 - Stack: Next.js web, NestJS API, PostgreSQL, Redis/BullMQ, Playwright browser-worker and test-runner via Docker Compose.
 
 ## Local commands (PowerShell)

@@ -3,8 +3,8 @@
  * Ensure .local/{artifacts,projects,private} exist and are writable by
  * Docker workers (pwuser) on Docker Desktop bind mounts.
  *
- * On Windows, host-created dirs often appear inside Linux containers as
- * uid 1001 mode 755, which blocks pwuser (999). Granting Everyone FullControl
+ * On Windows, host-created dirs can appear inside Linux containers as owned by
+ * another uid with mode 755, which blocks the container user. Granting Everyone FullControl
  * makes Docker Desktop expose them as 0777.
  */
 import { spawnSync } from 'node:child_process';

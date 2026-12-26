@@ -1,8 +1,8 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Queue, type JobsOptions } from 'bullmq';
 
-export const BROWSER_QUEUE = 'browser-inspection';
-export const TEST_QUEUE = 'test-execution';
+const BROWSER_QUEUE = 'browser-inspection';
+const TEST_QUEUE = 'test-execution';
 
 function connectionFromUrl(value: string | undefined) {
   const url = new URL(value || 'redis://127.0.0.1:6379');

@@ -22,9 +22,9 @@
 - The browser reaches the network only through an in-process proxy. It validates every destination, including redirects and subresources, and connects to the validated address, which closes the DNS-rebinding gap for proxied traffic. The built-in fixture is allowed by one exact host/port.
 - Writes from any origin other than `APP_URL` are refused. Without `APP_PASSWORD`, the dashboard answers only on loopback host names; with it, every page and API call needs the password.
 - User must confirm authorization before creating a scan.
-- No form submissions, payment/deletion flows, or arbitrary actions are generated or executed.
+- No form submissions, payment/deletion flows, or arbitrary actions are generated or executed. The only clicks are on menus, FAQ entries and in-page links. Before each one, the egress proxy closes every connection, so a click cannot change anything on a server. Submit buttons, form controls and links that leave the page are never clicked.
 - Model receives limited normalized observations, not screenshots, cookies, input values, or storage state; common email/phone/secret patterns are redacted.
-- AI output passes Zod schema and evidence-reference validation; executable scenarios are read-only and require human approval.
+- AI output passes Zod schema and evidence-reference validation; executable scenarios are read-only, or clicks that the scan proved it could undo, and require human approval. An AI answer cannot claim a click that the scan did not prove.
 - API keys are backend environment variables only; logs do not log keys or prompt text.
 - Artifact/project paths are checked against their storage roots; generated project package scripts and dependencies are allowlisted.
 - Test runner uses `spawn` with `shell:false`, disables install scripts, and runs in a separate Playwright container.

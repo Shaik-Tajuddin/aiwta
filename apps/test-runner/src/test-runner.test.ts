@@ -38,13 +38,23 @@ test('an exported project compiles, runs, and its real report is read correctly'
   // Inside this package, so that the generated project resolves the same pinned dependencies.
   const root = await fs.mkdtemp(path.join(__dirname, '..', '.test-output-'));
   process.env.LOCAL_DATA_ROOT = root;
-  const server = http.createServer((_request, response) =>
-    response
-      .writeHead(200, { 'content-type': 'text/html' })
-      .end(
-        '<title>Shop</title><h1>Welcome</h1><a href="#">Home</a><a href="#">Home</a><input placeholder="City">',
-      ),
-  );
+  const writes: string[] = [];
+  const server = http.createServer((request, response) => {
+    if (request.url === '/write') writes.push(request.method!);
+    response.writeHead(200, { 'content-type': 'text/html' }).end(
+      `<!doctype html><html lang="en"><title>Shop</title>
+<meta name="description" content="Gear for   hikers">
+<nav aria-label="Primary"><a href="#">Home</a><a href="#">Home</a><a href="/pricing?ref=1">Pricing</a>
+<a href="#details">Details</a><a href="#missing">Broken jump</a></nav>
+<main><h1>Welcome</h1><img alt="Tent" width="10" height="10"><input placeholder="City">
+<input aria-label="Email" required>
+<button aria-expanded="false" onclick="this.setAttribute('aria-expanded', this.getAttribute('aria-expanded') !== 'true')">Menu</button>
+<details><summary>More</summary>Text</details>
+<button aria-expanded="false">Stuck</button>
+<button aria-expanded="false" onclick="this.setAttribute('aria-expanded', this.getAttribute('aria-expanded') !== 'true'); fetch('/write', { method: 'POST' }); fetch('/write'); navigator.sendBeacon('/write')">Save draft</button>
+<div style="height:3000px"></div><h2 id="details">Details section</h2></main>`,
+    );
+  });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
   const run = (script: string, args: string[], cwd: string, env = {}) =>
@@ -63,6 +73,30 @@ test('an exported project compiles, runs, and its real report is read correctly'
       { kind: 'form_control_visible', expected: 'City' },
       { kind: 'button_visible', expected: 'Mobile menu', viewportProjectIds: ['mobile-chromium'] },
     ]);
+    const facts = scenario('Document facts', [
+      { kind: 'heading_visible', expected: 'Welcome' },
+      { kind: 'landmark_visible', expected: 'Primary', value: 'navigation' },
+      { kind: 'landmark_visible', expected: 'main', value: 'main' },
+      { kind: 'image_visible', expected: 'Tent' },
+      { kind: 'link_target', expected: 'Pricing', value: '/pricing' },
+      { kind: 'field_required', expected: 'Email' },
+      { kind: 'page_language', expected: 'en' },
+      { kind: 'meta_description', expected: 'Gear for hikers' },
+    ]);
+    const interactive = scenario('Interactions work', [
+      { kind: 'button_visible', expected: 'Menu' },
+      { kind: 'disclosure_toggles', expected: 'Menu' },
+      { kind: 'disclosure_toggles', expected: 'More' },
+      { kind: 'disclosure_toggles', expected: 'Save draft' },
+      { kind: 'anchor_scrolls', expected: 'Details', value: '#details' },
+    ]);
+    const broken = [
+      scenario('Stuck toggle', [{ kind: 'disclosure_toggles', expected: 'Stuck' }]),
+      scenario('Wrong target', [{ kind: 'link_target', expected: 'Pricing', value: '/plans' }]),
+      scenario('Dead anchor', [
+        { kind: 'anchor_scrolls', expected: 'Broken jump', value: '#missing' },
+      ]),
+    ];
     const failing = scenario('Missing heading', [
       { kind: 'heading_visible', expected: 'Not there' },
     ]);
@@ -70,7 +104,7 @@ test('an exported project compiles, runs, and its real report is read correctly'
       projectId: 'integration',
       scanId: 'scan',
       name: 'aiwta-integration',
-      scenarios: [passing, failing],
+      scenarios: [passing, facts, interactive, failing, ...broken],
     });
 
     const typecheck = await run('typescript/bin/tsc', ['--noEmit'], directory);
@@ -89,12 +123,17 @@ test('an exported project compiles, runs, and its real report is read correctly'
     assert.deepEqual(
       results.map((item) => [item.testKey, item.projectName, item.outcome]).sort(),
       [
-        [`Everything is visible [${passing.id}]`, 'desktop-chromium', 'passed'],
-        [`Missing heading [${failing.id}]`, 'desktop-chromium', 'failed'],
-      ],
+        ...[passing, facts, interactive].map((item) => [item, 'passed'] as const),
+        ...[failing, ...broken].map((item) => [item, 'failed'] as const),
+      ]
+        .map(([item, outcome]) => [`${item.title} [${item.id}]`, 'desktop-chromium', outcome])
+        .sort(),
       execution.output,
     );
-    const message = results.find((item) => item.outcome === 'failed')!.error!.message;
+    // An approved click must never write to the site, even when its handler tries to.
+    assert.deepEqual(writes, []);
+    const message = results.find((item) => item.testKey.startsWith('Missing heading'))!.error!
+      .message;
     assert.equal(classifyExecutionFailure(message), 'LOCATOR_NOT_FOUND');
     assert.equal(explicitAssertionTimeoutMs(message), 5000);
   } finally {

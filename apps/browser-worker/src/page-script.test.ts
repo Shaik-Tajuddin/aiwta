@@ -102,10 +102,12 @@ test('page expression reads visible content without a browser helper', () => {
   Object.assign(globalThis, {
     document: {
       title: 'Fixture',
-      documentElement: { scrollWidth: 1800 },
+      documentElement: { scrollWidth: 1800, lang: 'en' },
+      querySelector: () => element('META', '', { attrs: { content: ' A  fixture ' } }),
       querySelectorAll(selector: string) {
         if (selector.startsWith('h1')) return headings;
         if (selector.startsWith('button')) return controls;
+        if (selector.startsWith('img')) return [element('IMG', '', { attrs: { alt: ' A  cat ' } })];
         return landmarks;
       },
     },
@@ -138,6 +140,9 @@ test('page expression reads visible content without a browser helper', () => {
     assert.equal(extracted.controls[2]?.href, 'https://example.com/pricing?q=1#top');
     assert.equal(extracted.landmarks[0]?.role, 'main');
     assert.equal(extracted.landmarks[0]?.label, 'Content');
+    assert.equal(extracted.images[0]?.alt, 'A cat');
+    assert.equal(extracted.language, 'en');
+    assert.equal(extracted.metaDescription, 'A fixture');
   } finally {
     globalThis.document = previous.document;
     globalThis.window = previous.window;

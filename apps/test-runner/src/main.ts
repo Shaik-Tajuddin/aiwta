@@ -12,6 +12,8 @@ import { collectResults } from './collect-results';
 
 const queueName = 'test-execution';
 const jobTimeoutMs = Number(process.env.BROWSER_JOB_TIMEOUT_MS || 180000);
+// The engine can create 40 scenarios for three browser profiles, which takes minutes.
+const testTimeoutMs = 2 * jobTimeoutMs;
 const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 function redisConnection() {
@@ -301,7 +303,7 @@ async function executeRun(runId: string) {
       if (!run.testFilter) testArgs.push('--');
       testArgs.push('--project', run.projectFilter);
     }
-    const execution = await runCommand(npmCommand, testArgs, directory, env, jobTimeoutMs);
+    const execution = await runCommand(npmCommand, testArgs, directory, env, testTimeoutMs);
     output += execution.output;
     const jsonPath = path.join(directory, 'reports', 'results.json');
     const json = await fs

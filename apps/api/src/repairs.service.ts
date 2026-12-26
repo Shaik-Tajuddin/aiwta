@@ -2,12 +2,24 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { randomUUID, createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { FailureCategorySchema, RepairPatchSchema, redactSensitiveText } from '@aiwta/contracts';
+import {
+  FailureCategorySchema,
+  RepairPatchSchema,
+  TestScenarioSchema,
+  isExecutableScenario,
+  redactSensitiveText,
+} from '@aiwta/contracts';
 import { prisma } from '@aiwta/database';
 import { classifyExecutionFailure, explicitAssertionTimeoutMs } from '@aiwta/scenario-engine';
 import { artifactPath, projectPath } from '@aiwta/storage';
 import { zipProject } from '@aiwta/code-generator';
 import { QueueService } from './queue.service';
+
+const ExecutionFieldsSchema = TestScenarioSchema.pick({
+  risk: true,
+  evidenceClass: true,
+  steps: true,
+}).strip();
 
 const scenarioIdFromTestKey = (testKey: string) =>
   testKey.match(
@@ -133,6 +145,7 @@ export class RepairsService {
       const evidenceIds = Array.isArray(scenario?.evidenceIds)
         ? scenario.evidenceIds.filter((item): item is string => typeof item === 'string')
         : [];
+      const fields = ExecutionFieldsSchema.safeParse(scenario);
       const attempt =
         (await prisma.repairProposal.count({
           where: {
@@ -151,8 +164,9 @@ export class RepairsService {
         reason = 'The configured repair-attempt budget is exhausted. No patch was generated.';
       } else if (
         failureCategory === 'LOCATOR_NOT_FOUND' &&
-        scenario?.risk === 'read_only' &&
-        scenario.reviewStatus === 'approved' &&
+        fields.success &&
+        isExecutableScenario(fields.data) &&
+        scenario?.reviewStatus === 'approved' &&
         evidenceIds.length > 0 &&
         observedAssertionTimeoutMs !== null
       ) {

@@ -5,17 +5,16 @@ import archiver from 'archiver';
 import { TestScenarioSchema, type TestScenario } from '@aiwta/contracts';
 import { localRoot, projectPath, resolveInside } from '@aiwta/storage';
 
-export const GENERATOR_VERSION = '0.2.0';
+export const GENERATOR_VERSION = '0.3.0';
 
-/** The compiled security package, so exported projects enforce exactly the same network policy as the app. */
-function networkPolicySource(): Record<string, string> {
-  const compiled = require.resolve('@aiwta/security');
+/** Compiled modules copied into the project, so it enforces the same network policy and runs the same checks as the scan. */
+function sharedModule(name: string, compiled: string): Record<string, string> {
   return {
-    'tests/network-policy.js': readFileSync(compiled, 'utf8').replace(
+    [`tests/${name}.js`]: readFileSync(compiled, 'utf8').replace(
       /\n\/\/# sourceMappingURL=.*\s*$/,
       '\n',
     ),
-    'tests/network-policy.d.ts': readFileSync(compiled.replace(/\.js$/, '.d.ts'), 'utf8'),
+    [`tests/${name}.d.ts`]: readFileSync(compiled.replace(/\.js$/, '.d.ts'), 'utf8'),
   };
 }
 
@@ -44,29 +43,66 @@ function scenarioSource(scenarios: TestScenario[]): string {
 }
 
 function generatedSpec(): string {
-  return `import type { Locator } from '@playwright/test';
+  return `import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
+import { byRole, cutNetwork, formControl, scrollsToAnchor, settle, toggles, visible, type Role } from './page-checks';
 import scenarios from './scenarios.json';
 
-type Step = { kind: 'title_visible' | 'heading_visible' | 'button_visible' | 'link_visible' | 'form_control_visible'; expected: string; evidenceId: string; elementId?: string; viewportProjectIds: string[] };
+type Step = { kind: string; expected: string; value?: string; evidenceId: string; elementId?: string; viewportProjectIds: string[] };
 type Scenario = { id: string; title: string; scenarioKey: string; steps: Step[]; viewportProjectIds: string[] };
+const squash = (text: string | null) => (text ?? '').replace(/\\s+/g, ' ').trim();
+const shows = (locator: Locator) => expect(locator).toBeVisible();
+const CLICK_MS = 5000;
 
-// A name may legitimately appear more than once (header and footer links), so assert on the first visible match.
-const visible = (locator: Locator) => locator.filter({ visible: true }).first();
+const checks: Record<string, (page: Page, step: Step, proxy: { pause: () => void }) => Promise<unknown>> = {
+  title_visible: (page, step) => expect(page).toHaveTitle(step.expected),
+  heading_visible: (page, step) => shows(visible(byRole(page, 'heading', step.expected))),
+  button_visible: (page, step) => shows(visible(byRole(page, 'button', step.expected))),
+  link_visible: (page, step) => shows(visible(byRole(page, 'link', step.expected))),
+  form_control_visible: (page, step) => shows(visible(formControl(page, step.expected))),
+  // An unlabelled landmark is stored with its role as the expected text.
+  landmark_visible: (page, step) => shows(visible(byRole(page, step.value as Role, step.expected === step.value ? undefined : step.expected))),
+  image_visible: (page, step) => shows(visible(byRole(page, 'img', step.expected))),
+  link_target: async (page, step) => {
+    const link = visible(byRole(page, 'link', step.expected));
+    await shows(link);
+    await expect.poll(() => link.evaluate((node) => {
+      const url = new URL(node.getAttribute('href') ?? '', node.baseURI);
+      return url.origin === location.origin ? url.pathname : url.origin + url.pathname;
+    })).toBe(step.value);
+  },
+  field_required: async (page, step) => {
+    const field = visible(formControl(page, step.expected));
+    await shows(field);
+    await expect(field).toHaveJSProperty('required', true);
+  },
+  page_language: (page, step) => expect(page.locator('html')).toHaveAttribute('lang', step.expected),
+  meta_description: (page, step) => expect.poll(async () => squash(await page.locator('meta[name="description"]').first().getAttribute('content'))).toBe(step.expected),
+  disclosure_toggles: async (page, step, proxy) => {
+    await settle(page);
+    await cutNetwork(page, proxy);
+    expect(await toggles(page, step.expected, CLICK_MS), 'The control should open and close again.').toBe(true);
+  },
+  anchor_scrolls: async (page, step, proxy) => {
+    await settle(page);
+    await cutNetwork(page, proxy);
+    expect(await scrollsToAnchor(page, step.expected, step.value!, CLICK_MS), 'The link should scroll to its section.').toBe(true);
+  },
+};
 
 for (const scenario of scenarios as Scenario[]) {
-  test(\`\${scenario.title} [\${scenario.id}]\`, async ({ page }, testInfo) => {
+  test(\`\${scenario.title} [\${scenario.id}]\`, async ({ page, egressProxy }, testInfo) => {
     if (!scenario.viewportProjectIds.includes(testInfo.project.name)) test.skip(true, 'Scenario is not scoped to this browser project.');
+    // An earlier test in this worker may have cut the network before clicking.
+    egressProxy.resume();
     const baseUrl = process.env.BASE_URL;
     if (!baseUrl) throw new Error('Set BASE_URL to the authorized page you want to test.');
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
     for (const step of scenario.steps) {
       if (!step.viewportProjectIds.includes(testInfo.project.name)) continue;
-      if (step.kind === 'title_visible') await expect(page).toHaveTitle(step.expected);
-      else if (step.kind === 'heading_visible') await expect(visible(page.getByRole('heading', { name: step.expected, exact: true }))).toBeVisible();
-      else if (step.kind === 'button_visible') await expect(visible(page.getByRole('button', { name: step.expected, exact: true }))).toBeVisible();
-      else if (step.kind === 'link_visible') await expect(visible(page.getByRole('link', { name: step.expected, exact: true }))).toBeVisible();
-      else if (step.kind === 'form_control_visible') await expect(visible(page.getByLabel(step.expected, { exact: true }).or(page.getByPlaceholder(step.expected, { exact: true })).or(page.getByTitle(step.expected, { exact: true })))).toBeVisible();
+      const check = checks[step.kind];
+      if (!check) throw new Error(\`Unsupported step kind: \${step.kind}\`);
+      await check(page, step, egressProxy);
     }
   });
 }
@@ -75,17 +111,17 @@ for (const scenario of scenarios as Scenario[]) {
 
 function generatedFixtures(): string {
   return `import { test as base, expect } from '@playwright/test';
-import { startEgressProxy } from './network-policy';
+import { startEgressProxy, type EgressProxy } from './network-policy';
 
 // Every browser connection, including redirects, goes through a proxy that refuses private addresses.
-export const test = base.extend<{}, { egressProxy: string }>({
+export const test = base.extend<{}, { egressProxy: EgressProxy }>({
   egressProxy: [async ({}, use) => {
     const proxy = await startEgressProxy();
-    await use(proxy.url);
+    await use(proxy);
     await proxy.close();
   }, { scope: 'worker' }],
   launchOptions: [async ({ launchOptions, egressProxy }, use) => {
-    await use({ ...launchOptions, proxy: { server: egressProxy } });
+    await use({ ...launchOptions, proxy: { server: egressProxy.url } });
   }, { scope: 'worker' }]
 });
 export { expect };
@@ -161,7 +197,8 @@ function projectFiles(projectName: string, scenarios: TestScenario[]): Record<st
     'tests/fixtures.ts': generatedFixtures(),
     'tests/generated.spec.ts': generatedSpec(),
     'tests/scenarios.json': scenarioSource(checked) + '\n',
-    ...networkPolicySource(),
+    ...sharedModule('network-policy', require.resolve('@aiwta/security')),
+    ...sharedModule('page-checks', path.join(__dirname, '../dist/page-checks.js')),
     '.env.example': 'BASE_URL=\nDEV_TARGET_ALLOWLIST=\n',
     '.gitignore':
       'node_modules/\n.env\nplaywright/.auth/\nplaywright-report/\ntest-results/\nreports/\n',
@@ -184,7 +221,7 @@ $env:DEV_TARGET_ALLOWLIST = "127.0.0.1:3010"
 npm test
 \`\`\`
 
-The generated project does not load \`.env\` automatically; set variables in the shell or use a dotenv loader you trust. These tests use visible browser evidence from one scan. They do not assert hidden business rules. Review each scenario and its evidence before using it against a live system. No credentials, cookies, or live auth state are included. All browser traffic goes through a local proxy (\`tests/network-policy.js\`) that refuses private addresses, including after redirects; set \`DEV_TARGET_ALLOWLIST\` only for exact local targets you control.
+The generated project does not load \`.env\` automatically; set variables in the shell or use a dotenv loader you trust. These tests use visible browser evidence from one scan. Some checks click disclosure buttons and in-page links that were tried and undone during the scan. They do not assert hidden business rules. Review each scenario and its evidence before using it against a live system. No credentials, cookies, or live auth state are included. All browser traffic goes through a local proxy (\`tests/network-policy.js\`) that refuses private addresses, including after redirects; set \`DEV_TARGET_ALLOWLIST\` only for exact local targets you control.
 `,
     'manifest.json':
       JSON.stringify(

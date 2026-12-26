@@ -7,7 +7,7 @@
 - Host-run web/API hot reload; browser inspection and generated-test execution are separate Playwright containers.
 - Local filesystem artifacts under `.local/`; PostgreSQL/Redis use named volumes.
 - Desktop Chromium, Pixel 7-style Chromium emulation, and iPhone 13-style WebKit emulation.
-- Provider-neutral boundary with a mock implementation and an OpenAI-compatible HTTP adapter.
+- A built-in rule engine creates scenarios without AI and is the default. An OpenAI-compatible provider is optional.
 - Structured evidence and scenarios are validated with Zod before deterministic code generation.
 
 ## Local pilot scope
@@ -31,6 +31,8 @@ Repair is deliberately much narrower than a general self-healing agent: determin
 The API validates the initial URL. Browsers then reach the network only through an in-process forward proxy (`packages/security`), because Playwright's request routing does not see redirects. The proxy connects to the address it validated, so a second DNS answer cannot redirect it. Exported projects contain the same compiled module, so the two policies cannot drift apart. This MVP is not a safe public service.
 
 The scan runs each generated locator against the live page and offers only checks that already pass. Redacted or truncated text is never used as an expected value.
+
+The engine may click menus, FAQ entries and in-page links. The scan and the exported projects share one compiled module for this (`page-checks.ts`), so a click is always made with the network cut, and a check that passed in the scan is the same check later. The scan clicks a throwaway copy of the page to keep the evidence clean.
 
 The containerised app is single-tenant with one optional shared password. Accounts and roles remain deferred.
 

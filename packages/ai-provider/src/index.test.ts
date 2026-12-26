@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { redactSensitiveText } from '@aiwta/contracts';
-import { buildMockScenarios } from '@aiwta/scenario-engine';
+import { buildEngineScenarios } from '@aiwta/scenario-engine';
 import {
   assertSafeBaseUrl,
   AiProviderError,
   composeScenarioPrompt,
   DEFAULT_SCENARIO_SYSTEM_PROMPT,
+  generateScenarios,
   parseScenarios,
   pickAssistantText,
   resolveReasoningEffort,
@@ -29,6 +30,7 @@ const observation: PageObservation = {
   pageStatus: 'loaded',
   headings: [],
   landmarks: [],
+  images: [],
   elements: [
     {
       id: 'e',
@@ -78,7 +80,7 @@ test('oversized evidence stays valid JSON within the limit', () => {
 });
 
 test('keeps valid scenarios and rejects an answer with none', () => {
-  const [valid] = buildMockScenarios({ observations: [{ ...observation, title: 'Shop' }] });
+  const [valid] = buildEngineScenarios({ observations: [{ ...observation, title: 'Shop' }] });
   assert.equal(parseScenarios({ scenarios: [valid, { title: 'incomplete' }] }).length, 1);
   assert.throws(
     () => parseScenarios({ scenarios: [{ title: 'incomplete' }] }),
@@ -151,4 +153,17 @@ test('summarizeProviderErrorBody extracts provider message safely', () => {
   assert.equal(summarizeProviderErrorBody('{"message":"bad request"}'), 'bad request');
   assert.equal(summarizeProviderErrorBody('plain failure text'), 'plain failure text');
   assert.equal(summarizeProviderErrorBody(''), '');
+});
+
+test('the engine is the default provider and mock is its old name', async () => {
+  const previous = process.env.AI_PROVIDER;
+  delete process.env.AI_PROVIDER;
+  try {
+    for (const input of [{}, { provider: 'mock' }]) {
+      const result = await generateScenarios({ observations: [observation], ...input });
+      assert.deepEqual([result.provider, result.model], ['engine', 'rule-engine']);
+    }
+  } finally {
+    if (previous !== undefined) process.env.AI_PROVIDER = previous;
+  }
 });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeToggle } from '../components/theme-toggle';
 
 type ScanListItem = {
@@ -118,8 +118,6 @@ type ScanDetail = {
   }>;
 };
 
-type ApiResponse<T> = T;
-
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
     ...init,
@@ -132,7 +130,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   };
   if (!response.ok)
     throw new Error(body.error?.message || body.message || `Request failed (${response.status}).`);
-  return body as ApiResponse<T>;
+  return body as T;
 }
 
 function stageLabel(value: string) {
@@ -167,12 +165,10 @@ function timeAgo(value: string) {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-type IconProps = { className?: string; title?: string };
-
-function Icon({ className, title, children }: IconProps & { children: React.ReactNode }) {
+function Icon({ children }: { children: React.ReactNode }) {
   return (
     <svg
-      className={className ? `ui-icon ${className}` : 'ui-icon'}
+      className="ui-icon"
       width="16"
       height="16"
       viewBox="0 0 24 24"
@@ -181,126 +177,119 @@ function Icon({ className, title, children }: IconProps & { children: React.Reac
       strokeWidth="2"
       strokeLinecap="round"
       strokeLinejoin="round"
-      aria-hidden={title ? undefined : true}
-      role={title ? 'img' : undefined}
+      aria-hidden
     >
-      {title ? <title>{title}</title> : null}
       {children}
     </svg>
   );
 }
 
 const Icons = {
-  overview: (p?: IconProps) => (
-    <Icon {...p}>
+  overview: () => (
+    <Icon>
       <rect x="3" y="3" width="7" height="7" rx="1" />
       <rect x="14" y="3" width="7" height="7" rx="1" />
       <rect x="3" y="14" width="7" height="7" rx="1" />
       <rect x="14" y="14" width="7" height="7" rx="1" />
     </Icon>
   ),
-  plus: (p?: IconProps) => (
-    <Icon {...p}>
+  plus: () => (
+    <Icon>
       <path d="M12 5v14M5 12h14" />
     </Icon>
   ),
-  menu: (p?: IconProps) => (
-    <Icon {...p}>
+  menu: () => (
+    <Icon>
       <path d="M4 7h16M4 12h16M4 17h16" />
     </Icon>
   ),
-  lock: (p?: IconProps) => (
-    <Icon {...p}>
+  lock: () => (
+    <Icon>
       <rect x="5" y="11" width="14" height="10" rx="2" />
       <path d="M8 11V8a4 4 0 0 1 8 0v3" />
     </Icon>
   ),
-  link: (p?: IconProps) => (
-    <Icon {...p}>
+  link: () => (
+    <Icon>
       <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.7 5.23" />
       <path d="M14 11a5 5 0 0 0-7.07 0L4.81 13.12a5 5 0 0 0 7.07 7.07L13.3 18.77" />
     </Icon>
   ),
-  external: (p?: IconProps) => (
-    <Icon {...p}>
+  external: () => (
+    <Icon>
       <path d="M14 5h5v5M19 5l-9 9" />
       <path d="M10 5H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4" />
     </Icon>
   ),
-  refresh: (p?: IconProps) => (
-    <Icon {...p}>
+  refresh: () => (
+    <Icon>
       <path d="M21 12a9 9 0 1 1-2.64-6.36" />
       <path d="M21 3v6h-6" />
     </Icon>
   ),
-  chevron: (p?: IconProps) => (
-    <Icon {...p}>
+  chevron: () => (
+    <Icon>
       <path d="M6 9l6 6 6-6" />
     </Icon>
   ),
-  pipeline: (p?: IconProps) => (
-    <Icon {...p}>
+  pipeline: () => (
+    <Icon>
       <circle cx="6" cy="6" r="2.5" />
       <circle cx="18" cy="12" r="2.5" />
       <circle cx="6" cy="18" r="2.5" />
       <path d="M8.5 7.5 15.5 11M8.5 16.5 15.5 13" />
     </Icon>
   ),
-  desktop: (p?: IconProps) => (
-    <Icon {...p}>
+  desktop: () => (
+    <Icon>
       <rect x="3" y="4" width="18" height="12" rx="2" />
       <path d="M8 20h8M12 16v4" />
     </Icon>
   ),
-  mobile: (p?: IconProps) => (
-    <Icon {...p}>
+  mobile: () => (
+    <Icon>
       <rect x="7" y="2" width="10" height="20" rx="2" />
       <path d="M11 18h2" />
     </Icon>
   ),
-  camera: (p?: IconProps) => (
-    <Icon {...p}>
+  camera: () => (
+    <Icon>
       <path d="M4 8h3l2-2h6l2 2h3v11H4z" />
       <circle cx="12" cy="13" r="3.5" />
     </Icon>
   ),
-  check: (p?: IconProps) => (
-    <Icon {...p}>
+  check: () => (
+    <Icon>
       <path d="M20 6 9 17l-5-5" />
     </Icon>
   ),
-  alert: (p?: IconProps) => (
-    <Icon {...p}>
+  alert: () => (
+    <Icon>
       <path d="M12 9v4M12 17h.01" />
       <path d="M10.3 4.3 2.8 17.5A2 2 0 0 0 4.5 20.5h15a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0z" />
     </Icon>
   ),
-  shield: (p?: IconProps) => (
-    <Icon {...p}>
+  shield: () => (
+    <Icon>
       <path d="M12 3 4 7v5c0 5 3.5 8.5 8 9 4.5-.5 8-4 8-9V7z" />
       <path d="m9 12 2 2 4-4" />
     </Icon>
   ),
-  activity: (p?: IconProps) => (
-    <Icon {...p}>
+  activity: () => (
+    <Icon>
       <path d="M3 12h4l3-7 4 14 3-7h4" />
     </Icon>
   ),
-  scenario: (p?: IconProps) => (
-    <Icon {...p}>
+  scenario: () => (
+    <Icon>
       <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
       <rect x="9" y="3" width="6" height="4" rx="1" />
       <path d="M9 12h6M9 16h4" />
     </Icon>
   ),
-  code: (p?: IconProps) => (
-    <Icon {...p}>
+  code: () => (
+    <Icon>
       <path d="m8 8-4 4 4 4M16 8l4 4-4 4" />
-    </Icon>
-  ),
-  spark: (p?: IconProps) => (
-    <Icon {...p}>
-      <path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18" />
     </Icon>
   ),
 };
@@ -529,7 +518,7 @@ export default function HomePage() {
     if (!detail) return;
     setBusy(true);
     try {
-      const result = await api<{ downloadUrl: string }>('/scans/' + detail.id + '/generate', {
+      await api('/scans/' + detail.id + '/generate', {
         method: 'POST',
         body: '{}',
       });
@@ -676,11 +665,6 @@ export default function HomePage() {
       current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
     );
   }
-
-  const statusText = useMemo(
-    () => (detail ? stageLabel(detail.currentStage || detail.status) : 'Ready for a scan'),
-    [detail],
-  );
 
   const activeCount = scans.filter((scan) =>
     [
@@ -1212,14 +1196,7 @@ export default function HomePage() {
                                     ? '34%'
                                     : detail.status === 'GENERATING_SCENARIOS'
                                       ? '72%'
-                                      : [
-                                            'SCENARIOS_READY',
-                                            'PROJECT_READY',
-                                            'COMPLETED',
-                                            'COMPLETED_WITH_ISSUES',
-                                          ].includes(detail.status)
-                                        ? '100%'
-                                        : '100%',
+                                      : '100%',
                             }}
                           />
                         </div>

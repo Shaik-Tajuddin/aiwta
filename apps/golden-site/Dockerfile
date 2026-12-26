@@ -1,8 +1,8 @@
-FROM node:22.16.0-alpine
+FROM alpine:3.22
+RUN apk add --no-cache nodejs
 WORKDIR /app
-COPY apps/golden-site/package.json ./package.json
-COPY apps/golden-site/server.js ./server.js
+COPY apps/golden-site/package.json apps/golden-site/server.js ./
 COPY apps/golden-site/public ./public
 EXPOSE 8080
-USER node
+USER nobody
 CMD ["node", "server.js"]

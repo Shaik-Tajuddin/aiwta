@@ -12,7 +12,7 @@ A local-first app for inspecting **one authorized webpage at a time**, reviewing
 - Desktop Chromium, Android-style Chromium, and iOS-style WebKit emulation.
 - One URL per scan; public/controlled staging targets only. No product sign-in, target login import, crawling, form submission, or external side effects in this first local cut.
 - Optional user-provided acceptance criteria; AI-generated structured scenarios are matched back to captured evidence.
-- AI provider adapter: deterministic mock for local boot/tests, or a configurable OpenAI-compatible endpoint. API keys stay in backend `.env`.
+- A built-in [test engine](docs/TEST_ENGINE.md) that creates the scenarios without AI, or an optional OpenAI-compatible provider. API keys stay in backend `.env`.
 - Human approval before project generation; explicit action before test execution.
 - Independent ZIP project with Playwright config, reports, and a local proxy that refuses private addresses.
 
@@ -43,7 +43,7 @@ Edit `.env` before starting services:
 1. Replace `POSTGRES_PASSWORD` with a unique local password.
 2. Put the same password in both `DATABASE_URL` and `DATABASE_URL_DOCKER`.
 3. For a real AI call, set `AI_PROVIDER=openai-compatible`, `AI_BASE_URL` to the provider's API root, `AI_MODEL` to the exact model ID, and `AI_API_KEY` to your key. **Do not put the key in the browser or commit `.env`.**
-4. Leave `AI_PROVIDER=mock` to test the deterministic fixture flow without making paid API calls.
+4. Leave `AI_PROVIDER=engine` to use the built-in test engine, which needs no key and makes no AI calls.
 5. Edit `AI_SYSTEM_PROMPT` in `.env` to change the default scenario-generation system prompt. On **New scan**, use **Your intent** → **Prompt** to compose an editable per-scan override; leave the prompt field blank to keep the `.env` default.
 
 Start the local infrastructure and prepare the database:
@@ -92,7 +92,7 @@ For an owned public/staging page, enter its HTTPS URL and confirm authorization.
 
 ### Windows acceptance checklist
 
-Keep `AI_PROVIDER=mock` for this pass so no provider request is made.
+Keep `AI_PROVIDER=engine` for this pass so no provider request is made.
 
 1. Confirm PostgreSQL, Redis, and the fixture are healthy, then apply and check the migration/seed:
    ```powershell
@@ -186,7 +186,7 @@ Only sanitized page observations and your optional requirements are sent to the 
 
 ## Security notes and current limitations
 
-- The user must affirm ownership/authorization. Form submission and other state-changing interactions are not generated or executed by this MVP.
+- The user must affirm ownership/authorization. Forms are never submitted. The scan and the exported tests may open menus and FAQ entries and follow in-page links, but only after the page is cut off from the network.
 - The dashboard, API, PostgreSQL and Redis bind to loopback by default. There are no user accounts; an optional shared password (`APP_PASSWORD`) protects the containerised app.
 - All HTTP(S) and WebSocket traffic from the browser goes through an in-process proxy that validates every destination, including redirects, and connects only to the address it validated. WebRTC is not covered, and there is no network-level egress firewall; never expose this local worker to untrusted users.
 - Docker Compose is for local development, not a production network firewall. No cloud hosting is included.

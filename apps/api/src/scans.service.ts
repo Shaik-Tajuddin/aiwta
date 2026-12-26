@@ -1,15 +1,14 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import path from 'node:path';
 import {
   ComposePromptSchema,
   CreateScanSchema,
   PageObservationSchema,
   ReviewScenarioSchema,
   TestScenarioSchema,
+  isExecutableScenario,
   viewportProjectIds as knownViewportProjectIds,
-  type TestScenario,
   type ViewportProjectId,
 } from '@aiwta/contracts';
 import { composeScenarioPrompt, resolveSystemPrompt } from '@aiwta/ai-provider';
@@ -344,17 +343,11 @@ export class ScansService {
       scan.requirements,
     );
     const storedIds = new Map(approved.map((item) => [item.scenarioKey, item.id]));
-    const executable = evidenceChecked
-      .filter(
-        (item) =>
-          item.risk === 'read_only' &&
-          ['observed', 'transition_verified', 'specification_backed'].includes(item.evidenceClass),
-      )
-      .map((item) => ({
-        ...item,
-        id: storedIds.get(item.scenarioKey) ?? item.id,
-        reviewStatus: 'approved' as const,
-      }));
+    const executable = evidenceChecked.filter(isExecutableScenario).map((item) => ({
+      ...item,
+      id: storedIds.get(item.scenarioKey) ?? item.id,
+      reviewStatus: 'approved' as const,
+    }));
     if (executable.length === 0)
       throw new BadRequestException({
         code: 'NO_EXECUTABLE_SCENARIOS',

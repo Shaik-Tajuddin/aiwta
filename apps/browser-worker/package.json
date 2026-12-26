@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@aiwta/ai-provider": "workspace:*",
+    "@aiwta/code-generator": "workspace:*",
     "@aiwta/contracts": "workspace:*",
     "@aiwta/database": "workspace:*",
     "@aiwta/scenario-engine": "workspace:*",

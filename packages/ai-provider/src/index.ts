@@ -9,7 +9,7 @@ import {
   type PageObservation,
   type TestScenario,
 } from '@aiwta/contracts';
-import { buildMockScenarios } from '@aiwta/scenario-engine';
+import { buildEngineScenarios } from '@aiwta/scenario-engine';
 
 export interface AiUsage {
   promptTokens?: number;
@@ -264,23 +264,24 @@ export function assertSafeBaseUrl(baseUrl: string): string {
 export async function generateScenarios(
   input: GenerateScenarioInput,
 ): Promise<GenerateScenarioResult> {
-  const provider = (input.provider ?? process.env.AI_PROVIDER ?? 'mock').trim().toLowerCase();
+  const provider =
+    (input.provider ?? process.env.AI_PROVIDER ?? '').trim().toLowerCase() || 'engine';
   const promptVersion = 'scenario-v1';
-  if (provider === 'mock') {
+  // `mock` is the old name, still found in existing .env files.
+  if (provider === 'engine' || provider === 'mock') {
     return {
-      scenarios: buildMockScenarios({
+      scenarios: buildEngineScenarios({
         observations: input.observations,
-        requirements: input.requirements ?? '',
       }),
-      model: 'deterministic-mock',
-      provider: 'mock',
+      model: 'rule-engine',
+      provider: 'engine',
       promptVersion,
     };
   }
   if (provider !== 'openai-compatible')
     throw new AiProviderError(
       'AI_PROVIDER_UNSUPPORTED',
-      `Unsupported AI_PROVIDER "${provider}". Use "mock" or "openai-compatible".`,
+      `Unsupported AI_PROVIDER "${provider}". Use "engine" or "openai-compatible".`,
     );
 
   const baseUrl = assertSafeBaseUrl(input.baseUrl ?? process.env.AI_BASE_URL ?? '');

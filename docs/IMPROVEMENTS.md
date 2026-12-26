@@ -25,6 +25,8 @@ The app opens web pages that other people control. That makes network isolation 
 | Every offered check has already passed against the live page during the scan | [inspect.ts](../apps/browser-worker/src/inspect.ts)                                                    |
 | Runs whose worker died or whose job was lost are closed automatically        | [test-runner/src/main.ts](../apps/test-runner/src/main.ts)                                             |
 | A page stuck in a script can no longer hold the scan worker                  | [inspect.ts](../apps/browser-worker/src/inspect.ts)                                                    |
+| A built-in [test engine](TEST_ENGINE.md) that needs no AI                    | [scenario-engine](../packages/scenario-engine/src/index.ts)                                            |
+| Images less than half their former size                                      | [DOCKER_OPTIMIZATION_REPORT.md](optimization/DOCKER_OPTIMIZATION_REPORT.md)                            |
 | Host ports are configurable, so the app can run next to other projects       | [.env.example](../.env.example)                                                                        |
 | Tests that use real browsers, and a CI workflow (not yet run on GitHub)      | [ci.yml](../.github/workflows/ci.yml)                                                                  |
 
@@ -33,7 +35,7 @@ The app opens web pages that other people control. That makes network isolation 
 1. **Isolate the workers' network.** The workers share a network with PostgreSQL and a Redis that has no password. A browser exploit would reach both, because the proxy only controls the browser. Put the workers behind an egress firewall, and give Redis a password.
 2. **Add TLS and login limits.** `APP_PASSWORD` is one shared secret with no rate limit. Put a reverse proxy with TLS and rate limiting in front, or use single sign-on there.
 3. **Back up the data.** Nothing backs up PostgreSQL or `.local`. Schedule both, and test a restore.
-4. **Delete old data.** Screenshots, reports, projects and database rows are kept forever, and screenshots can contain personal data. Add a "Delete scan" action and a retention period.
+4. **Set a retention period.** Scans can be deleted by hand in the dashboard, but nothing is deleted automatically, and screenshots can contain personal data.
 5. **Install test dependencies once.** Every run downloads packages with `npm install` and no lockfile. It needs the npm registry, takes time, and indirect versions can change. Build them into the runner image.
 
 ## P2: before customers
@@ -48,25 +50,25 @@ The app opens web pages that other people control. That makes network isolation 
 
 ## Product gaps
 
-| Gap                                                                      | Why it matters                                                                                                                                   |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Tests only check that things are visible                                 | They catch missing content but not broken behaviour. Safe interactions, such as opening a menu or an FAQ entry, are the most valuable next step. |
-| No login to the target site                                              | Most staging sites need it                                                                                                                       |
-| One page per scan                                                        | A site needs many scans                                                                                                                          |
-| Pages that load content late are read too early                          | The scan reads the page right after it loads. Waiting for it to settle would find more.                                                          |
-| No visual comparison or accessibility checks                             | Both are common reasons to buy a tool like this                                                                                                  |
-| No scheduled runs or CI trigger                                          | Regression tests are most useful when they run by themselves                                                                                     |
-| Titles and descriptions cannot be edited in the dashboard                | The API already supports it                                                                                                                      |
-| An approved or excluded scenario cannot be changed back in the dashboard | The API already supports `needs_review`                                                                                                          |
+| Gap                                                                      | Why it matters                                                                                                     |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Interaction checks cover only menus, FAQ entries and in-page links       | Forms, filters, carts and multi-step flows are not tested. They need a test environment where changes are allowed. |
+| No login to the target site                                              | Most staging sites need it                                                                                         |
+| One page per scan                                                        | A site needs many scans                                                                                            |
+| No visual comparison or accessibility checks                             | Both are common reasons to buy a tool like this                                                                    |
+| No scheduled runs or CI trigger                                          | Regression tests are most useful when they run by themselves                                                       |
+| Titles and descriptions cannot be edited in the dashboard                | The API already supports it                                                                                        |
+| An approved or excluded scenario cannot be changed back in the dashboard | The API already supports `needs_review`                                                                            |
 
 ## Smaller fixes and optimisations
 
 - **Newer OpenAI models:** the request sends `max_tokens` and `temperature`. Some newer models reject these, so make them configurable.
 - **Scan speed:** browser profiles are inspected one after another. Running them in parallel would shorten scans but needs more memory.
 - **Polling:** the dashboard reloads the full scan every 2.5 seconds. Poll only while a scan or run is active, or push updates.
-- **Image size:** the images contain development dependencies. Next.js standalone output and `pnpm deploy` would shrink them.
-- **Dashboard code:** [page.tsx](../apps/web/app/page.tsx) holds the whole interface in one file. Split it before adding features.
+- **Fonts:** the dashboard build downloads Google Fonts and fails when that is unavailable. Store the fonts in the repository.
+- **Unused columns:** `TestRun.baseUrlHash` is never used, and `logPath`, `projectPath` and `screenshotKey` look write-only. Drop them in a migration.
+- **Dashboard code:** [workspace/page.tsx](../apps/web/app/workspace/page.tsx) holds the whole interface in one file. Split it before adding features.
 - **Status values:** statuses are free text in the database. Use enums.
 - **Lint:** `pnpm lint` only runs the type checker. Add ESLint.
-- **WebRTC:** it is not covered by the network proxy. Disable it in the browser.
-- **Leftover file:** `apps/browser-worker/src/tsconfig.json` is an incomplete copy of the real configuration and can be deleted.
+- **WebRTC:** neither the network proxy nor the network cut before clicks covers it. Disable it in the browser.
+- **Test time:** the demo page's 120 tests take about two and a half minutes. Leave out the tests that do not apply to a profile instead of skipping them, and raise the worker count on larger machines.

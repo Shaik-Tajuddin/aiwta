@@ -3,7 +3,7 @@
 - **Date:** 2026-12-27
 - **Scope:** the whole initial commit (`f069a87` on `main`)
 - **Result:** 25 findings, 3 of them security issues
-- **Status on 2026-12-27:** all 25 completed, plus the extra problems listed below. This describes the branch `fix/code-review-and-deploy-baseline`, which starts from `f069a87`. The `develop` branch has moved on separately and still has some of these issues.
+- **Status on 2026-12-27:** all 25 completed, plus the extra problems listed below. The fixes are on the branch `fix/code-review-and-deploy-baseline`, which includes `develop`.
 
 The descriptions below explain each original problem. Line numbers refer to `f069a87`, so they no longer match the current code. For remaining work, see [IMPROVEMENTS.md](IMPROVEMENTS.md).
 

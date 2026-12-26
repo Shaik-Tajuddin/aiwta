@@ -76,3 +76,33 @@ test('egress proxy reaches allowlisted hosts and refuses private ones, for HTTP 
     origin.close();
   }
 });
+
+test('pausing the egress proxy closes open tunnels and refuses new ones until it resumes', async () => {
+  const origin = http.createServer((_request, response) => response.end('origin'));
+  await new Promise<void>((resolve) => origin.listen(0, '127.0.0.1', resolve));
+  const host = `127.0.0.1:${(origin.address() as AddressInfo).port}`;
+  const proxy = await startEgressProxy({ allowlist: host });
+  const tunnel = () =>
+    new Promise<{ status: number; closed: Promise<void> }>((resolve, reject) => {
+      const request = http.request(proxy.url, { method: 'CONNECT', path: host, agent: false });
+      request.on('connect', (response, socket) => {
+        socket.on('error', () => undefined).resume();
+        const closed = new Promise<void>((done) => socket.once('close', () => done()));
+        resolve({ status: response.statusCode!, closed });
+      });
+      request.on('error', reject).end();
+    });
+  try {
+    const open = await tunnel();
+    assert.equal(open.status, 200);
+    proxy.pause();
+    await open.closed;
+    assert.equal((await tunnel()).status, 403);
+    proxy.resume();
+    assert.equal((await tunnel()).status, 200);
+  } finally {
+    await proxy.close();
+    origin.closeAllConnections();
+    origin.close();
+  }
+});
