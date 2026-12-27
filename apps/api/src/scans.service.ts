@@ -124,10 +124,10 @@ export class ScansService {
     };
   }
 
-  async listScans() {
+  async listScans(limit = 30) {
     const scans = await prisma.scan.findMany({
       orderBy: { createdAt: 'desc' },
-      take: 30,
+      take: Math.min(Math.max(Math.trunc(limit) || 30, 1), 1000),
       include: { _count: { select: { observations: true, scenarios: true, projects: true } } },
     });
     return scans.map((scan) => ({
@@ -636,24 +636,38 @@ export class ScansService {
 
   async deleteScan(scanId: string) {
     await this.assertScan(scanId);
-    const projects = await prisma.generatedProject.findMany({
-      where: { scanId },
-      select: { id: true },
-    });
-    // One statement, because the runner would write its report after the files are gone.
-    const deleted = await prisma.scan.deleteMany({
-      where: { id: scanId, projects: { none: { testRuns: { some: { status: 'RUNNING' } } } } },
-    });
-    if (deleted.count === 0)
-      throw new BadRequestException({
-        code: 'SCAN_RUNNING_TESTS',
-        message: 'Tests of this scan are still running. Delete it when they have finished.',
-      });
-    await this.queues.removeScan(scanId).catch(() => undefined);
-    await removeScanFiles(
-      scanId,
-      projects.map((project) => project.id),
+    // Files go inside the transaction: when one cannot be removed, the scan stays and can be deleted again.
+    await prisma.$transaction(
+      async (transaction) => {
+        // Blocks an export from adding a project between the two queries below.
+        await transaction.$queryRaw`SELECT id FROM scans WHERE id = ${scanId}::uuid FOR UPDATE`;
+        const projects = await transaction.generatedProject.findMany({
+          where: { scanId },
+          select: { id: true },
+        });
+        // The runner would write its report after the files are gone.
+        const deleted = await transaction.scan.deleteMany({
+          where: { id: scanId, projects: { none: { testRuns: { some: { status: 'RUNNING' } } } } },
+        });
+        if (deleted.count === 0)
+          throw new BadRequestException({
+            code: 'SCAN_RUNNING_TESTS',
+            message: 'Tests of this scan are still running. Delete it when they have finished.',
+          });
+        await removeScanFiles(
+          scanId,
+          projects.map((project) => project.id),
+        ).catch(() => {
+          throw new BadRequestException({
+            code: 'SCAN_FILES_LOCKED',
+            message:
+              'Some files of this scan could not be removed, so it was kept. Close them or check the permissions of .local, then delete it again.',
+          });
+        });
+      },
+      { timeout: 60000 },
     );
+    await this.queues.removeScan(scanId).catch(() => undefined);
     return { id: scanId, deleted: true };
   }
 

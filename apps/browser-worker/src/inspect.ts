@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import {
   EVIDENCE_TEXT_LIMITS,
   PageObservationSchema,
+  clip,
   isAssertableText,
   redactSensitiveText,
   type PageObservation,
@@ -20,6 +21,7 @@ import {
   byRole,
   cutNetwork,
   formControl,
+  isScriptError,
   scrollsToAnchor,
   settle,
   toggles,
@@ -48,19 +50,20 @@ export class PageLoadError extends Error {
   }
 }
 
-const cleanText = (value: string, limit: number) => redactSensitiveText(value).slice(0, limit);
+const cleanText = (value: string, limit: number) => clip(redactSensitiveText(value), limit);
 
 type LocatorKind = 'control' | Role;
+type Verified = { locatorVerified?: boolean; matchCount?: number };
 
 /** Runs the locator a generated test would use, so that only checks that already pass are offered. */
 async function verifyLocators<T extends object>(
   page: Page,
   items: T[],
   describe: (item: T) => { kind: LocatorKind; name: string; limit: number } | null,
-): Promise<Array<T & { locatorVerified?: boolean }>> {
-  const cache = new Map<string, Promise<boolean>>();
+): Promise<Array<T & Verified>> {
+  const cache = new Map<string, Promise<number>>();
   return Promise.all(
-    items.map(async (item): Promise<T & { locatorVerified?: boolean }> => {
+    items.map(async (item): Promise<T & Verified> => {
       const target = describe(item);
       if (!target) return item;
       // Only landmarks may have no name; they are then located by role alone.
@@ -76,13 +79,11 @@ async function verifyLocators<T extends object>(
         )
           .filter({ visible: true })
           .count()
-          .then(
-            (count) => count > 0,
-            () => false,
-          );
+          .catch(() => 0);
         cache.set(key, found);
       }
-      return { ...item, locatorVerified: await found };
+      const count = await found;
+      return { ...item, locatorVerified: count > 0, ...(count > 1 ? { matchCount: count } : {}) };
     }),
   );
 }
@@ -92,7 +93,7 @@ const PROBE_ACTION_MS = 1500;
 const PROBE_BUDGET_MS = 20000;
 
 type Behavior = Pick<PageObservation['elements'][number], 'behavior' | 'anchor'>;
-type VerifiedControl = ExtractedControl & { locatorVerified?: boolean };
+type VerifiedControl = ExtractedControl & Verified;
 
 /** Which menus, FAQ entries and in-page links to try, without repeating a name. */
 function probeCandidates(controls: VerifiedControl[]): VerifiedControl[] {
@@ -179,6 +180,7 @@ async function collectObservation(input: {
   viewport: { width: number; height: number; isMobile: boolean };
   pageStatus: 'loaded' | 'partial' | 'failed';
   consoleIssues: string[];
+  scriptErrorCount: () => number;
   probe: (candidates: VerifiedControl[]) => Promise<Map<number, Behavior>>;
 }) {
   const { page, scanId, requestedUrl, viewportProjectId } = input;
@@ -267,7 +269,7 @@ async function collectObservation(input: {
     elements: controls.map((element) => ({
       id: `${viewportProjectId}-element-${element.index}`,
       type: element.type as PageObservation['elements'][number]['type'],
-      ...(element.role ? { role: element.role } : {}),
+      ...(element.role ? { role: cleanText(element.role, 60) } : {}),
       ...(element.accessibleName ? { accessibleName: element.accessibleName } : {}),
       ...(element.label ? { label: element.label } : {}),
       ...(element.href ? { href: safeHref(element.href, requestedUrl) } : {}),
@@ -278,10 +280,12 @@ async function collectObservation(input: {
       ...(element.locatorVerified === undefined
         ? {}
         : { locatorVerified: element.locatorVerified }),
+      ...(element.matchCount ? { matchCount: element.matchCount } : {}),
       ...behaviors.get(element.index),
       evidenceId: `${viewportProjectId}-element-${element.index}`,
     })),
     documentOverflow: extracted.documentOverflow,
+    scriptErrorCount: input.scriptErrorCount(),
     consoleIssues: input.consoleIssues.slice(0, 30),
     ...(screenshotArtifact ? { screenshotArtifactId: screenshotArtifact.id } : {}),
   });
@@ -334,7 +338,9 @@ export async function inspectViewport(
       if (message.type() === 'error' && consoleIssues.length < 30)
         consoleIssues.push(cleanText(message.text(), EVIDENCE_TEXT_LIMITS.consoleIssue));
     });
+    let scriptErrors = 0;
     page.on('pageerror', (error) => {
+      if (isScriptError(error.message)) scriptErrors += 1;
       if (consoleIssues.length < 30)
         consoleIssues.push(cleanText(error.message, EVIDENCE_TEXT_LIMITS.consoleIssue));
     });
@@ -379,6 +385,7 @@ export async function inspectViewport(
       viewport: { ...rawViewport, isMobile: id !== 'desktop-chromium' },
       pageStatus: status,
       consoleIssues,
+      scriptErrorCount: () => scriptErrors,
       probe: async (candidates) => {
         const copy = await browser!.newContext({ ...config.context, serviceWorkers: 'block' });
         await blockWebRtc(copy);

@@ -5,7 +5,7 @@ import archiver from 'archiver';
 import { TestScenarioSchema, type TestScenario } from '@aiwta/contracts';
 import { localRoot, projectPath, resolveInside } from '@aiwta/storage';
 
-export const GENERATOR_VERSION = '0.4.0';
+export const GENERATOR_VERSION = '0.5.0';
 
 /** Compiled modules copied into the project, so it enforces the same network policy and runs the same checks as the scan. */
 function sharedModule(name: string, compiled: string): Record<string, string> {
@@ -45,21 +45,29 @@ function scenarioSource(scenarios: TestScenario[]): string {
 function generatedSpec(): string {
   return `import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
-import { byRole, cutNetwork, formControl, scrollsToAnchor, settle, toggles, visible, type Role } from './page-checks';
+import { byRole, cutNetwork, formControl, isScriptError, pattern, scrollsToAnchor, settle, textMatcher, toggles, visible, type Role } from './page-checks';
 import scenarios from './scenarios.json';
 
-type Step = { kind: string; expected: string; value?: string; evidenceId: string; elementId?: string; viewportProjectIds: string[] };
+type Step = { kind: string; expected: string; value?: string; minCount?: number; evidenceId: string; elementId?: string; viewportProjectIds: string[] };
 type Scenario = { id: string; title: string; scenarioKey: string; steps: Step[]; viewportProjectIds: string[] };
 const squash = (text: string | null) => (text ?? '').replace(/\\s+/g, ' ').trim();
 const shows = (locator: Locator) => expect(locator).toBeVisible();
+const showsEnough = async (locator: Locator, step: Step) => {
+  await shows(visible(locator));
+  if (step.minCount) await expect.poll(() => locator.filter({ visible: true }).count(), 'Most of the repeated elements are gone.').toBeGreaterThanOrEqual(step.minCount);
+};
 const CLICK_MS = 5000;
 
-const checks: Record<string, (page: Page, step: Step, proxy: { pause: () => void }) => Promise<unknown>> = {
-  title_visible: (page, step) => expect(page).toHaveTitle(step.expected),
-  heading_visible: (page, step) => shows(visible(byRole(page, 'heading', step.expected))),
-  button_visible: (page, step) => shows(visible(byRole(page, 'button', step.expected))),
-  link_visible: (page, step) => shows(visible(byRole(page, 'link', step.expected))),
-  form_control_visible: (page, step) => shows(visible(formControl(page, step.expected))),
+const checks: Record<string, (page: Page, step: Step, proxy: { pause: () => void }, scriptErrors: string[]) => Promise<unknown>> = {
+  title_visible: (page, step) => expect(page).toHaveTitle(textMatcher(step.expected)),
+  heading_visible: (page, step) => showsEnough(byRole(page, 'heading', step.expected), step),
+  button_visible: (page, step) => showsEnough(byRole(page, 'button', step.expected), step),
+  link_visible: (page, step) => showsEnough(byRole(page, 'link', step.expected), step),
+  form_control_visible: (page, step) => showsEnough(formControl(page, step.expected), step),
+  no_script_errors: async (page, step, proxy, scriptErrors) => {
+    await settle(page);
+    expect(scriptErrors, 'The page threw an uncaught script error.').toEqual([]);
+  },
   // An unlabelled landmark is stored with its role as the expected text.
   landmark_visible: (page, step) => shows(visible(byRole(page, step.value as Role, step.expected === step.value ? undefined : step.expected))),
   image_visible: (page, step) => shows(visible(byRole(page, 'img', step.expected))),
@@ -77,7 +85,7 @@ const checks: Record<string, (page: Page, step: Step, proxy: { pause: () => void
     await expect(field).toHaveJSProperty('required', true);
   },
   page_language: (page, step) => expect(page.locator('html')).toHaveAttribute('lang', step.expected),
-  meta_description: (page, step) => expect.poll(async () => squash(await page.locator('meta[name="description"]').first().getAttribute('content'))).toBe(step.expected),
+  meta_description: (page, step) => expect.poll(async () => squash(await page.locator('meta[name="description"]').first().getAttribute('content'))).toMatch(pattern(step.expected)),
   disclosure_toggles: async (page, step, proxy) => {
     await settle(page);
     await cutNetwork(page, proxy);
@@ -97,12 +105,14 @@ for (const scenario of scenarios as Scenario[]) {
     egressProxy.resume();
     const baseUrl = process.env.BASE_URL;
     if (!baseUrl) throw new Error('Set BASE_URL to the authorized page you want to test.');
+    const scriptErrors: string[] = [];
+    page.on('pageerror', (error) => { if (isScriptError(error.message)) scriptErrors.push(error.message); });
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
     for (const step of scenario.steps) {
       if (!step.viewportProjectIds.includes(testInfo.project.name)) continue;
       const check = checks[step.kind];
       if (!check) throw new Error(\`Unsupported step kind: \${step.kind}\`);
-      await check(page, step, egressProxy);
+      await check(page, step, egressProxy, scriptErrors);
     }
   });
 }

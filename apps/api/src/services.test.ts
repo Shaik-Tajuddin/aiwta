@@ -162,6 +162,18 @@ test('a scan cannot be deleted while its tests run', options, async () => {
   await assert.rejects(fs.access(path.join(root, 'projects', projectId)));
 });
 
+test('a scan stays when its files cannot be removed', options, async (context) => {
+  const { scanId } = await reviewedScan();
+  const rm = context.mock.method(fs, 'rm', async () => {
+    throw new Error('EACCES');
+  });
+  await assert.rejects(scans.deleteScan(scanId), code('SCAN_FILES_LOCKED'));
+  rm.mock.restore();
+  assert.equal(await prisma.scan.count({ where: { id: scanId } }), 1);
+  await scans.deleteScan(scanId);
+  assert.equal(await prisma.scan.count({ where: { id: scanId } }), 0);
+});
+
 test('a repair can be applied only once, and its history holds the patch', options, async () => {
   const { scanId } = await reviewedScan();
   await scans.approveReady(scanId);

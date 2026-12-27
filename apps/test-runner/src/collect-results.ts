@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
-import { redactSensitiveText } from '@aiwta/contracts';
+import { clip, redactSensitiveText } from '@aiwta/contracts';
 
 type CollectedResult = {
   testKey: string;
@@ -40,15 +40,15 @@ export function collectResults(node: unknown, results: CollectedResult[] = []): 
     for (const testCase of spec.tests ?? []) {
       for (const result of testCase.results ?? []) {
         results.push({
-          testKey: (spec.title || 'generated-test').slice(0, 180),
+          testKey: clip(spec.title || 'generated-test', 180),
           projectName: (testCase.projectName || 'unknown').slice(0, 60),
           outcome: outcomeFromStatus(result.status || 'unknown'),
           durationMs: Math.max(0, Math.round(result.duration || 0)),
           ...(result.error
             ? {
                 error: {
-                  message: cleanError(result.error.message || 'Test failed.').slice(0, 800),
-                  stack: cleanError(result.error.stack || '').slice(0, 1200),
+                  message: clip(cleanError(result.error.message || 'Test failed.'), 800),
+                  stack: clip(cleanError(result.error.stack || ''), 1200),
                 },
               }
             : {}),

@@ -310,7 +310,7 @@ test('spare places are shared out, and one noisy kind cannot crowd out the other
   const inputs = Array.from({ length: 10 }, (_, index) => ({
     id: `i${index}`,
     type: 'input' as const,
-    label: `Field ${index}`,
+    label: `Field ${'abcdefghij'[index]}`,
     visible: true,
     enabled: true,
     evidenceId: `input-${index}`,
@@ -320,10 +320,121 @@ test('spare places are shared out, and one noisy kind cannot crowd out the other
 
   const headings = Array.from({ length: 100 }, (_, index) => ({
     level: 2,
-    text: `Section ${index}`,
+    text: `Section ${'x'.repeat(index + 1)}`,
     evidenceId: `h-${index}`,
   }));
   const noisy = buildEngineScenarios({ observations: [{ ...rich, headings }] });
   assert.equal(noisy.length, 40);
   assert.equal(new Set(noisy.map((item) => item.steps[0]!.kind)).size, 13);
+});
+
+const link = (id: string, accessibleName: string, extra = {}) => ({
+  id,
+  type: 'link' as const,
+  accessibleName,
+  visible: true,
+  enabled: true,
+  evidenceId: id,
+  ...extra,
+});
+
+test('repeated controls need half of their matches, and the claim comes from the scan', () => {
+  const button = { ...observation.elements[0]!, accessibleName: 'Add to cart', matchCount: 9 };
+  const observations = [
+    { ...observation, elements: [button] },
+    {
+      ...observation,
+      viewportProjectId: 'mobile-chromium' as const,
+      elements: [{ ...button, matchCount: 5 }],
+    },
+  ];
+  const [scenario] = buildEngineScenarios({ observations }).filter(
+    (item) => item.steps[0]!.kind === 'button_visible',
+  );
+  assert.equal(scenario!.steps[0]!.minCount, 3);
+  const claimed = { ...scenario!, steps: [{ ...scenario!.steps[0]!, minCount: 99 }] };
+  const [checked] = validateGeneratedScenarios({ scenarios: [claimed] }, observations);
+  assert.equal(checked!.steps[0]!.minCount, 3);
+});
+
+test('numbers do not split a check, and clocks are never checked', () => {
+  const page = (viewportProjectId: PageObservation['viewportProjectId'], count: number) => ({
+    ...observation,
+    viewportProjectId,
+    headings: [
+      { level: 2, text: `${count} people are viewing`, evidenceId: `h-${count}` },
+      { level: 2, text: 'Ends in 2 days 04:59', evidenceId: `clock-${count}` },
+    ],
+  });
+  const headings = buildEngineScenarios({
+    observations: [page('desktop-chromium', 117), page('mobile-chromium', 98)],
+  }).filter((item) => item.steps[0]!.kind === 'heading_visible');
+  assert.equal(headings.length, 1);
+  assert.deepEqual(headings[0]!.steps[0]!.viewportProjectIds, [
+    'desktop-chromium',
+    'mobile-chromium',
+  ]);
+});
+
+test('a link gets no visibility test when its destination test already proves it', () => {
+  const kinds = buildEngineScenarios({
+    observations: [
+      {
+        ...observation,
+        elements: [
+          link('a', 'Pricing', { href: 'https://example.com/pricing' }),
+          link('b', 'Details', { href: 'https://example.com/1' }),
+          link('c', 'Details', { href: 'https://example.com/2' }),
+        ],
+      },
+    ],
+  })
+    .filter((item) => item.steps[0]!.kind.startsWith('link'))
+    .map((item) => [item.steps[0]!.kind, item.steps[0]!.expected]);
+  assert.deepEqual(kinds, [
+    ['link_visible', 'Details'],
+    ['link_target', 'Pricing'],
+  ]);
+});
+
+test('script errors are checked only when the scan saw none', () => {
+  const offered = (scriptErrorCount?: number) =>
+    buildEngineScenarios({
+      observations: [
+        { ...observation, ...(scriptErrorCount === undefined ? {} : { scriptErrorCount }) },
+      ],
+    }).some((item) => item.steps[0]!.kind === 'no_script_errors');
+  assert.deepEqual([offered(0), offered(1), offered()], [true, false, false]);
+});
+
+test('an emoji on the title cut leaves valid text', () => {
+  const text = `${'x'.repeat(79)}\u{1F680} launch`;
+  const scenario = buildEngineScenarios({ observations: [{ ...observation, title: text }] }).find(
+    (item) => item.steps[0]!.kind === 'title_visible',
+  )!;
+  assert.doesNotMatch(scenario.title, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  assert.equal(scenario.steps[0]!.expected, text);
+});
+
+test('numbered controls share one locator, so no check may rely on telling them apart', () => {
+  const field = (id: string, label: string, required: boolean) => ({
+    ...link(id, label),
+    type: 'input' as const,
+    required,
+  });
+  const steps = buildEngineScenarios({
+    observations: [
+      {
+        ...observation,
+        elements: [
+          link('c1', 'Chapter 1', { href: 'https://example.com/chapter/1' }),
+          link('c2', 'Chapter 2', { href: 'https://example.com/chapter/2' }),
+          field('p1', 'Phone 1', false),
+          field('p2', 'Phone 2', true),
+        ],
+      },
+    ],
+  }).map((item) => item.steps[0]!.kind);
+  assert.ok(steps.includes('link_visible') && steps.includes('form_control_visible'));
+  assert.ok(!steps.includes('link_target') && !steps.includes('field_required'));
 });

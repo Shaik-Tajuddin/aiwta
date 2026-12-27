@@ -24,11 +24,21 @@ function listFrom(value = ''): Set<string> {
   );
 }
 
+// ipaddr.js calls these unicast, but they lead inside: Azure's host service, old site-local IPv6 and local NAT64.
+const INTERNAL_RANGES = ['168.63.129.16/32', 'fec0::/10', '64:ff9b:1::/48'].map((range) =>
+  ipaddr.parseCIDR(range),
+);
+
 export function isPublicAddress(address: string): boolean {
   if (!isIP(address)) return false;
   try {
     const parsed = ipaddr.parse(address);
-    return parsed.range() === 'unicast';
+    return (
+      parsed.range() === 'unicast' &&
+      !INTERNAL_RANGES.some(
+        ([base, bits]) => parsed.kind() === base.kind() && parsed.match(base, bits),
+      )
+    );
   } catch {
     return false;
   }

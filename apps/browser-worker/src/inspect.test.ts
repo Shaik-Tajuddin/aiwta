@@ -114,6 +114,8 @@ for (const [id, engine] of [
     async () => {
       const { model } = await inspectViewport('scan-test', `${origin}/`, id, policy);
       assert.equal(model.pageStatus, 'loaded');
+      assert.equal(model.scriptErrorCount, 0);
+      assert.equal(model.elements.find((item) => item.accessibleName === 'Home')!.matchCount, 2);
       assert.ok(model.elements.every((element) => (element.accessibleName ?? '').length <= 200));
       const offered = buildEngineScenarios({ observations: [model] }).map(
         (item) => item.steps[0]!.expected,

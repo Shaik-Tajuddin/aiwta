@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   CreateScanSchema,
   ScenarioStepSchema,
+  clip,
   isAssertableText,
   redactSensitiveText,
 } from './index';
@@ -53,4 +54,14 @@ test('redacted or truncated text is not assertable', () => {
   assert.equal(isAssertableText('Shop now', 200), true);
   assert.equal(isAssertableText('Email [redacted-email]', 200), false);
   assert.equal(isAssertableText('x'.repeat(200), 200), false);
+});
+
+test('clip never leaves half an emoji, and keeps the length that marks a cut', () => {
+  assert.equal(clip('ab\u{1F680}', 3), 'ab\uFFFD');
+  assert.equal(clip('a\0\u{1F680}', 9), 'a\uFFFD\u{1F680}');
+});
+
+test('a date is not redacted as a phone number', () => {
+  assert.equal(redactSensitiveText('Released 2026-12-27'), 'Released 2026-12-27');
+  assert.equal(redactSensitiveText('Call 555-123-4567 89'), 'Call [redacted-phone]');
 });

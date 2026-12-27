@@ -1,4 +1,14 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { ScansService } from './scans.service';
 
 @Controller('scans')
@@ -16,8 +26,8 @@ export class ScansController {
   }
 
   @Get()
-  list() {
-    return this.scans.listScans();
+  list(@Query('limit') limit?: string) {
+    return this.scans.listScans(Number(limit));
   }
 
   @Get(':scanId')

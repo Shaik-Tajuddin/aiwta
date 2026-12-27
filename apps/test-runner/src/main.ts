@@ -173,7 +173,8 @@ async function failRun(runId: string, message: string) {
     if (run.repairProposal)
       await transaction.repairProposal.updateMany({
         where: { id: run.repairProposal.id, status: 'RERUN_QUEUED' },
-        data: { status: 'UNRESOLVED', rerunCompletedAt: new Date() },
+        // The test never ran, so this says nothing about the repair: let it be rerun.
+        data: { status: 'APPLIED', rerunId: null },
       });
     await transaction.scanStageEvent.create({
       data: {
@@ -424,7 +425,11 @@ async function executeRun(runId: string) {
         Number(summary.total) === 1 && Number(summary.passed) === 1 && Number(summary.failed) === 0;
       await transaction.repairProposal.update({
         where: { id: run.repairProposal.id },
-        data: { status: verified ? 'VERIFIED' : 'UNRESOLVED', rerunCompletedAt: new Date() },
+        // FAILED means that there is no test result, for example because npm was unreachable.
+        data:
+          finalStatus === 'FAILED'
+            ? { status: 'APPLIED', rerunId: null }
+            : { status: verified ? 'VERIFIED' : 'UNRESOLVED', rerunCompletedAt: new Date() },
       });
     }
     await transaction.generatedProject.update({

@@ -18,14 +18,23 @@ The engine turns a scanned page into end-to-end tests without any AI. It needs n
 | A link leads to the right address                                | "Pricing" points to `/pricing`                |
 | A field is marked required                                       | "Email" is required                           |
 | Page language and meta description                               | The page language is `en`                     |
+| The page loads without uncaught script errors                    | Offered only when the scan saw none           |
 | A menu or FAQ entry opens and closes                             | "Menu" opens and closes again                 |
 | An in-page link scrolls to its section                           | "FAQ" jumps to `#faq`                         |
 
 Controls that appear only in some browser profiles become responsive checks for those profiles.
 
+## What makes a check stable, and strict
+
+- **Numbers may change.** "Cart (3)" also matches "Cart (5)". Texts with a clock time, such as a countdown, are not checked. Words around a number must stay the same, so "1 day" does not match "2 days".
+- **Numbered names count as one.** "Section 1" to "Section 9" become one check, because they cannot be told apart from counters such as "52 reviews".
+- **Repeated controls are counted.** If the scan saw "Add to cart" nine times, the test needs at least five. This applies from three matches up.
+- **Open means shown.** If a menu button names its panel with `aria-controls`, the panel must be visible after the click.
+- **No duplicates.** A link whose destination or jump is tested gets no separate visibility test.
+
 ## Safety of clicks
 
-Only the last two checks click anything. The same rules apply in the scan and in every exported test, because both run the same code ([page-checks.ts](../packages/code-generator/src/page-checks.ts)):
+Only the menu, FAQ and in-page link checks click anything. The same rules apply in the scan and in every exported test, because both run the same code ([page-checks.ts](../packages/code-generator/src/page-checks.ts)):
 
 - **The network is cut before the first click.** Requests, form posts, beacons, WebSockets and WebRTC cannot reach any server, so a click cannot save, buy or delete anything.
 - **Risky controls are never clicked:** submit buttons, anything inside a form, links that leave the page, and controls that contain another control.
@@ -48,5 +57,7 @@ Both need your approval before a scenario becomes a test.
 ## Limits
 
 - One page per scan, without signing in.
+- It does not notice missing paragraphs or images without a text alternative.
+- Content that a timer adds more than about half a second after loading is not seen.
 - It does not know your business rules. It checks that what was on the page still works, not that the page is right.
 - It does not submit forms or follow links to other pages.

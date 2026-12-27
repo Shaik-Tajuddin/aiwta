@@ -31,6 +31,8 @@ The app opens web pages that other people control. That makes network isolation 
 | Approve all ready scenarios at once, undo a review, and see link targets and browser profiles                              | [workspace/page.tsx](../apps/web/app/workspace/page.tsx)                                               |
 | WebRTC is removed from scanned and tested pages, because it bypassed the network cut                                       | [page-checks.ts](../packages/code-generator/src/page-checks.ts)                                        |
 | Requests no longer hang when Redis is down                                                                                 | [queue.service.ts](../apps/api/src/queue.service.ts)                                                   |
+| Exported tests accept changed numbers, count repeated controls, and notice script crashes and menus that do not open       | [TEST_ENGINE.md](TEST_ENGINE.md)                                                                       |
+| Scans whose job was lost are closed automatically                                                                          | [scan-status.ts](../apps/browser-worker/src/scan-status.ts)                                            |
 | AI request parameters that a model rejects are replaced and the request is sent again (tested with a stand-in server only) | [ai-provider](../packages/ai-provider/src/index.ts)                                                    |
 | Tests that use real browsers, and a CI workflow (not yet run on GitHub)                                                    | [ci.yml](../.github/workflows/ci.yml)                                                                  |
 
@@ -70,5 +72,6 @@ The app opens web pages that other people control. That makes network isolation 
 - **Dashboard code:** [workspace/page.tsx](../apps/web/app/workspace/page.tsx) holds the whole interface in one file. Split it before adding features.
 - **Status values:** statuses are free text in the database. Use enums.
 - **Lint:** `pnpm lint` only runs the type checker. Add ESLint.
+- **Stopping a worker while Redis is down** takes until its grace period ends (up to 10 minutes), because the queue waits for Redis.
 - **Cancelling a test run:** only scans can be cancelled. A test run always finishes, which can take several minutes.
-- **Test time:** a full run of the demo page (117 tests, including the install) took 4 minutes 20 seconds. Leave out the tests that do not apply to a profile instead of skipping them, and raise the worker count on larger machines.
+- **Test time:** a full run of the demo page (81 tests, including the install) took just under 3 minutes. Leave out the tests that do not apply to a profile instead of skipping them, and raise the worker count on larger machines.

@@ -59,6 +59,10 @@ test('an exported project compiles, runs, and its real report is read correctly'
 <script>if (window.RTCPeerConnection) {
   const peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${udp.address().port}' }] });
   peer.createDataChannel('x'); peer.createOffer().then((offer) => peer.setLocalDescription(offer)); }</script>
+<h2>5 people are viewing</h2>
+<button>Buy</button><button hidden>Buy</button><button hidden>Buy</button><button hidden>Buy</button>
+<button aria-expanded="false" aria-controls="panel" onclick="this.setAttribute('aria-expanded', this.getAttribute('aria-expanded') !== 'true')">Broken panel</button><div id="panel" hidden>Panel</div>
+<script>setTimeout(() => { throw new Error('boom'); })</script>
 <div style="height:3000px"></div><h2 id="details">Details section</h2></main>`,
     );
   });
@@ -76,6 +80,8 @@ test('an exported project compiles, runs, and its real report is read correctly'
   try {
     const passing = scenario('Everything is visible', [
       { kind: 'title_visible', expected: 'Shop' },
+      // The scan saw another number.
+      { kind: 'heading_visible', expected: '117 people are viewing' },
       { kind: 'link_visible', expected: 'Home' },
       { kind: 'form_control_visible', expected: 'City' },
       { kind: 'button_visible', expected: 'Mobile menu', viewportProjectIds: ['mobile-chromium'] },
@@ -99,6 +105,11 @@ test('an exported project compiles, runs, and its real report is read correctly'
     ]);
     const broken = [
       scenario('Stuck toggle', [{ kind: 'disclosure_toggles', expected: 'Stuck' }]),
+      scenario('Panel stays hidden', [{ kind: 'disclosure_toggles', expected: 'Broken panel' }]),
+      scenario('Buttons gone', [{ kind: 'button_visible', expected: 'Buy', minCount: 2 }]),
+      scenario('Page crashes', [{ kind: 'no_script_errors', expected: 'No script errors' }]),
+      scenario('Part of the description', [{ kind: 'meta_description', expected: 'Gear' }]),
+      scenario('Wrong title', [{ kind: 'title_visible', expected: 'Store' }]),
       scenario('Wrong target', [{ kind: 'link_target', expected: 'Pricing', value: '/plans' }]),
       scenario('Dead anchor', [
         { kind: 'anchor_scrolls', expected: 'Broken jump', value: '#missing' },
@@ -143,6 +154,14 @@ test('an exported project compiles, runs, and its real report is read correctly'
     const message = results.find((item) => item.testKey.startsWith('Missing heading'))!.error!
       .message;
     assert.equal(classifyExecutionFailure(message), 'LOCATOR_NOT_FOUND');
+    const category = (title: string) =>
+      classifyExecutionFailure(
+        results.find((item) => item.testKey.startsWith(title))!.error!.message,
+      );
+    // More time cannot repair these, so they must not be taken for a slow locator.
+    for (const title of ['Wrong title', 'Wrong target', 'Buttons gone'])
+      assert.equal(category(title), 'ASSERTION_MISMATCH', title);
+    assert.equal(category('Page crashes'), 'APPLICATION_ERROR');
     assert.equal(explicitAssertionTimeoutMs(message), 5000);
   } finally {
     udp.close();

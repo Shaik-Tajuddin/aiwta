@@ -106,3 +106,10 @@ test('pausing the egress proxy closes open tunnels and refuses new ones until it
     origin.close();
   }
 });
+
+test('refuses internal ranges that look like public addresses', () => {
+  for (const address of ['168.63.129.16', 'fec0::1', '64:ff9b:1::a00:1'])
+    assert.equal(isPublicAddress(address), false, address);
+  for (const address of ['168.63.129.17', '2606:4700::1111'])
+    assert.equal(isPublicAddress(address), true, address);
+});

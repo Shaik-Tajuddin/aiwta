@@ -111,7 +111,11 @@ export const extractPageExpression = `(() => {
         role,
         accessibleName: squash(element.getAttribute('aria-label') || labels || content).slice(0, 200),
         label: squash(labels).slice(0, 200),
-        href: tag === 'a' ? element.href : undefined,
+        // A link into this same page has no destination to test; the anchor covers it.
+        href:
+          tag === 'a' && !(written.includes('#') && element.href.split('#')[0] === window.location.href.split('#')[0])
+            ? element.href
+            : undefined,
         inputType: tag === 'input' ? node.type : undefined,
         visible: visible(element),
         enabled: !('disabled' in node && node.disabled),

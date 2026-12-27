@@ -6,6 +6,7 @@ import {
   LANDMARK_ROLES,
   PageObservationSchema,
   ScenarioGenerationResponseSchema,
+  clip,
   ScenarioPrioritySchema,
   TestScenarioSchema,
   isAssertableText,
@@ -44,6 +45,7 @@ type Fact = {
   elementId?: string;
   viewportProjectId: ViewportProjectId;
   level?: number;
+  matchCount?: number | undefined;
 };
 
 const FORM_TYPES = ['input', 'textarea', 'select', 'checkbox', 'radio'];
@@ -60,6 +62,9 @@ function linkTarget(href: string | undefined, pageUrl: string): string | undefin
   }
 }
 
+/** Exported tests accept any number in place of a number, so names that differ only there are the same. */
+const maskNumbers = (text: string) => text.trim().replace(/\d+/g, '#');
+
 /** Everything one observation proves. The builder and the validator both read only this. */
 function observationFacts(observation: PageObservation): Fact[] {
   const { viewportProjectId, elements } = observation;
@@ -68,10 +73,12 @@ function observationFacts(observation: PageObservation): Fact[] {
     kind: Kind,
     text: string | null | undefined,
     evidenceId: string | undefined,
-    extra: Pick<Fact, 'value' | 'elementId' | 'level'> = {},
+    extra: Pick<Fact, 'value' | 'elementId' | 'level' | 'matchCount'> = {},
     limit: number = EVIDENCE_TEXT_LIMITS.name,
   ) => {
     if (!text || !evidenceId || !isAssertableText(text, limit)) return;
+    // A clock or countdown: "2 days 04:59" is "1 day 03:10" tomorrow.
+    if (/\b\d{1,2}:\d{2}\b/.test(text)) return;
     facts.push({ kind, expected: text.trim(), evidenceId, viewportProjectId, ...extra });
   };
 
@@ -88,7 +95,7 @@ function observationFacts(observation: PageObservation): Fact[] {
         'heading_visible',
         heading.text,
         heading.evidenceId,
-        { level: heading.level },
+        { level: heading.level, matchCount: heading.matchCount },
         EVIDENCE_TEXT_LIMITS.heading,
       );
   for (const { role, label, locatorVerified, evidenceId } of observation.landmarks)
@@ -102,22 +109,24 @@ function observationFacts(observation: PageObservation): Fact[] {
   for (const element of elements) {
     if (!element.visible) continue;
     const name = nameOf(element);
+    const sameName = (other: typeof element) => maskNumbers(nameOf(other)) === maskNumbers(name);
     const extra = { elementId: element.id };
+    const counted = { ...extra, matchCount: element.matchCount };
     if (element.locatorVerified === false) continue;
     if (element.behavior === 'toggles') add('disclosure_toggles', name, element.evidenceId, extra);
     const isForm = FORM_TYPES.includes(element.type);
-    if (element.type === 'button') add('button_visible', name, element.evidenceId, extra);
+    if (element.type === 'button') add('button_visible', name, element.evidenceId, counted);
     if (isForm) {
-      add('form_control_visible', name, element.evidenceId, extra);
+      add('form_control_visible', name, element.evidenceId, counted);
       // The test reads the first match, so every control with this name has to be required.
-      if (elements.every((e) => !FORM_TYPES.includes(e.type) || nameOf(e) !== name || e.required))
+      if (elements.every((e) => !FORM_TYPES.includes(e.type) || !sameName(e) || e.required))
         add('field_required', name, element.evidenceId, extra);
     }
     if (element.type !== 'link') continue;
-    add('link_visible', name, element.evidenceId, extra);
+    add('link_visible', name, element.evidenceId, counted);
     const targets = new Set(
       elements
-        .filter((e) => e.type === 'link' && nameOf(e) === name)
+        .filter((e) => e.type === 'link' && sameName(e))
         .map((e) => linkTarget(e.href, observation.finalUrl)),
     );
     const [target] = targets;
@@ -127,6 +136,8 @@ function observationFacts(observation: PageObservation): Fact[] {
       add('anchor_scrolls', name, element.evidenceId, { ...extra, value: element.anchor });
   }
 
+  if (observation.scriptErrorCount === 0 && observation.pageStatus === 'loaded')
+    add('no_script_errors', 'No script errors', `${viewportProjectId}-script-errors`);
   const { language, metaDescription } = observation;
   add('page_language', language, `${viewportProjectId}-language`);
   add(
@@ -140,12 +151,13 @@ function observationFacts(observation: PageObservation): Fact[] {
 }
 
 const factKey = (item: { kind: Kind; expected: string; value?: string | undefined }) =>
-  JSON.stringify([item.kind, item.expected.trim(), item.value ?? '']);
+  JSON.stringify([item.kind, maskNumbers(item.expected), item.value ?? '']);
 
 /** In order of importance. A cap is a kind's guaranteed share of the 40; spare places are shared out. */
 const RULES = (
   [
     ['title_visible', 1, 'smoke', 'critical', 'Page title is', 'is the page title'],
+    ['no_script_errors', 1, 'smoke', 'high', 'Page loads with', 'happened while the page loaded'],
     ['heading_visible', 8, 'smoke', 'medium', 'Heading is visible:', 'is visible'],
     ['landmark_visible', 4, 'accessibility', 'medium', 'Landmark is visible:', 'is visible'],
     ['disclosure_toggles', 3, 'functional', 'high', 'Opens and closes:', 'opens and closes'],
@@ -172,19 +184,46 @@ const RESPONSIVE_KINDS: Kind[] = ['button_visible', 'link_visible', 'form_contro
 
 /** Merges the same fact from several browser profiles. */
 function groupFacts(facts: Fact[]) {
-  const groups = new Map<string, { fact: Fact; ids: Set<ViewportProjectId> }>();
+  const groups = new Map<
+    string,
+    { fact: Fact; ids: Set<ViewportProjectId>; fewestMatches: number }
+  >();
   for (const fact of facts) {
     const key = factKey(fact);
-    const group = groups.get(key) ?? { fact, ids: new Set<ViewportProjectId>() };
+    const group = groups.get(key) ?? {
+      fact,
+      ids: new Set<ViewportProjectId>(),
+      fewestMatches: Infinity,
+    };
     group.ids.add(fact.viewportProjectId);
+    group.fewestMatches = Math.min(group.fewestMatches, fact.matchCount ?? 1);
     groups.set(key, group);
   }
   return groups;
 }
 
+/** Half of what the scan saw, so that a sold-out product does not fail the test but a broken list does. */
+const minCountOf = ({ fewestMatches }: { fewestMatches: number }) =>
+  fewestMatches > 2 ? { minCount: Math.ceil(fewestMatches / 2) } : {};
+
 export function buildEngineScenarios(input: { observations: PageObservation[] }): TestScenario[] {
   const viewports = new Set(input.observations.map((item) => item.viewportProjectId));
   const groups = groupFacts(input.observations.flatMap(observationFacts));
+  // Destination and jump tests also prove that their link is visible.
+  const provenLinks = new Set(
+    [...groups.values()]
+      .filter(({ fact }) => ['link_target', 'anchor_scrolls'].includes(fact.kind))
+      .flatMap(({ fact, ids }) =>
+        [...ids].map((id) => `${id}:${factKey({ kind: 'link_visible', expected: fact.expected })}`),
+      ),
+  );
+  for (const [key, { fact, ids, fewestMatches }] of groups)
+    if (
+      fact.kind === 'link_visible' &&
+      fewestMatches <= 2 &&
+      [...ids].every((id) => provenLinks.has(`${id}:${key}`))
+    )
+      groups.delete(key);
 
   const picked = RULES.flatMap((rule) =>
     [...groups]
@@ -195,7 +234,8 @@ export function buildEngineScenarios(input: { observations: PageObservation[] })
     .sort((a, b) => a.turn - b.turn)
     .slice(0, 40);
 
-  const scenarios = picked.map(({ rule, key, group: { fact, ids } }): TestScenario => {
+  const scenarios = picked.map(({ rule, key, group }): TestScenario => {
+    const { fact, ids } = group;
     const { kind, expected, value, evidenceId, elementId, level } = fact;
     const interactive = INTERACTIVE_STEP_KINDS.includes(kind);
     const shown = value && kind !== 'landmark_visible' ? ` ${value}` : '';
@@ -203,7 +243,7 @@ export function buildEngineScenarios(input: { observations: PageObservation[] })
     return {
       id: randomUUID(),
       scenarioKey: `${kind}:${slug(expected)}:${createHash('sha1').update(key).digest('hex').slice(0, 8)}`,
-      title: `${rule.title} “${expected.slice(0, 80)}”`,
+      title: `${rule.title} “${clip(expected, 80)}”`,
       description: `Verify the observed ${kind.replaceAll('_', ' ')} state.`,
       category:
         RESPONSIVE_KINDS.includes(kind) && ids.size < viewports.size ? 'responsive' : rule.category,
@@ -213,12 +253,13 @@ export function buildEngineScenarios(input: { observations: PageObservation[] })
           kind,
           expected,
           ...(value ? { value } : {}),
+          ...minCountOf(group),
           evidenceId,
           ...(elementId ? { elementId } : {}),
           viewportProjectIds: [...ids],
         },
       ],
-      expectedResults: [`“${expected}” ${rule.result}${shown}.`.slice(0, 300)],
+      expectedResults: [clip(`“${expected}” ${rule.result}${shown}.`, 300)],
       evidenceIds: [evidenceId],
       evidenceClass: interactive ? 'transition_verified' : 'observed',
       confidence: 1,
@@ -265,11 +306,14 @@ export function validateGeneratedScenarios(
       );
       if (!source) return [];
       // Only assert in the browser profiles where this exact fact was observed.
-      const observedIn = groups.get(factKey(source))!.ids;
+      const group = groups.get(factKey(source))!;
+      const observedIn = group.ids;
+      const { minCount: _claimed, ...claims } = step;
       const supported = step.viewportProjectIds.filter((id) => observedIn.has(id));
       return [
         {
-          ...step,
+          ...claims,
+          ...minCountOf(group),
           expected: source.expected,
           viewportProjectIds: supported.length ? supported : [source.viewportProjectId],
         },
@@ -323,6 +367,8 @@ export function classifyExecutionFailure(
   message: string,
 ): import('@aiwta/contracts').FailureCategory {
   const value = stripVTControlCharacters(message).toLowerCase();
+  // First, because the page's own error text may look like any other category.
+  if (value.includes('the page threw an uncaught script error')) return 'APPLICATION_ERROR';
   if (
     /blockedbyclient|target policy|network blocked|net::err_|econnrefused|ehostunreach|enotfound/.test(
       value,
@@ -346,6 +392,9 @@ export function classifyExecutionFailure(
   if (/application error|uncaught exception|pageerror|console error/.test(value))
     return 'APPLICATION_ERROR';
   if (/flaky|inconsistent result|passed on retry/.test(value)) return 'FLAKY';
+  // The element was there with another value, so waiting longer cannot help.
+  if (/expected[^\n]*:[^\n]*\n\s*received[^\n]*:\s*(?:"[^"\n]+"|\d|true\b|false\b)/.test(value))
+    return 'ASSERTION_MISMATCH';
   if (/timeout|timed out|exceeded \d+ms/.test(value)) {
     if (
       /getbyrole|getbylabel|getbytext|locator\(|tobevisible|tohavetitle|tohavetext|waiting for locator/.test(

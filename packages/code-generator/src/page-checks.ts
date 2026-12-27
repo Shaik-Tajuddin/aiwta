@@ -9,25 +9,40 @@ export type Role = Parameters<Page['getByRole']>[0];
 /** A name may appear more than once (header and footer links), so use the first visible match. */
 export const visible = (locator: Locator) => locator.filter({ visible: true }).first();
 
-export const byRole = (page: Page, role: Role, name?: string) =>
-  page.getByRole(role, name ? { name, exact: true } : {});
+/** Numbers change on a healthy page ("Cart (3)", "117 people"), so any number may stand in their place. */
+export const pattern = (text: string) =>
+  new RegExp(
+    `^\\s*${text
+      .trim()
+      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      .replace(/\s+/g, '\\s+')
+      .replace(/\d+/g, '\\d+')}\\s*$`,
+  );
+export const textMatcher = (text: string): string | RegExp =>
+  /\d/.test(text) ? pattern(text) : text;
 
-export const formControl = (page: Page, name: string) =>
-  page
-    .getByLabel(name, { exact: true })
-    .or(page.getByPlaceholder(name, { exact: true }))
-    .or(page.getByTitle(name, { exact: true }));
+export const byRole = (page: Page, role: Role, name?: string) =>
+  page.getByRole(role, name ? { name: textMatcher(name), exact: true } : {});
+
+export const formControl = (page: Page, name: string) => {
+  const text = textMatcher(name);
+  return page
+    .getByLabel(text, { exact: true })
+    .or(page.getByPlaceholder(text, { exact: true }))
+    .or(page.getByTitle(text, { exact: true }));
+};
 
 /** Playwright gives `summary` no button role, so a disclosure also matches by tag and full text. */
-const disclosure = (page: Page, name: string) => {
-  const words = name.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const text = new RegExp(`^\\s*${words.join('\\s+')}\\s*$`);
-  return byRole(page, 'button', name).or(page.locator('summary').filter({ hasText: text }));
-};
+const disclosure = (page: Page, name: string) =>
+  byRole(page, 'button', name).or(page.locator('summary').filter({ hasText: pattern(name) }));
 
 /** Scripts attach click handlers late, so wait (with a limit) for the page to settle. */
 export const settle = (page: Page) =>
   page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => undefined);
+
+/** A failed request (an analytics call, say) is not a crash. WebKit reports blocked ones as page errors. */
+export const isScriptError = (message: string) =>
+  !/due to access control checks|failed to fetch|load failed|networkerror/i.test(message);
 
 /** WebRTC sends UDP past the proxy, so pages do not get it. Call before opening a page. */
 export const blockWebRtc = (context: BrowserContext) =>
@@ -83,8 +98,21 @@ export async function toggles(page: Page, name: string, timeoutMs: number): Prom
   const state = () =>
     handle.evaluate((node) => {
       const element = node as Element;
+      const expanded = element.getAttribute('aria-expanded');
+      if (expanded === 'true') {
+        // Saying "open" is not enough: the panel it names has to show.
+        const id = element.getAttribute('aria-controls')?.trim().split(/\s+/)[0];
+        const panel = id ? document.getElementById(id) : null;
+        const box = panel?.getBoundingClientRect();
+        if (
+          panel &&
+          box &&
+          (!box.width || !box.height || getComputedStyle(panel).visibility === 'hidden')
+        )
+          return 'open but not shown';
+      }
       return (
-        element.getAttribute('aria-expanded') ??
+        expanded ??
         (element.tagName === 'SUMMARY'
           ? String(Boolean(element.parentElement?.hasAttribute('open')))
           : null)

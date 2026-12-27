@@ -204,6 +204,7 @@ Only sanitized page observations and your optional requirements are sent to the 
 - **Scan reports a blocked URL:** Use an HTTPS public/staging host. Local/private hosts are blocked unless one exact host:port is deliberately added to `DEV_TARGET_ALLOWLIST`.
 - **AI reports a missing model/key:** Set `AI_PROVIDER=openai-compatible`, `AI_BASE_URL`, `AI_MODEL`, and `AI_API_KEY` in `.env`, then restart the worker with `corepack pnpm workers:up`.
 - **The model returns invalid output:** The scenario contract rejects it; no tests are generated from unvalidated output. Check provider compatibility and worker logs, not the API key value.
+- **A scan cannot be deleted on Linux with `pnpm start`:** the workers run as user 1001. Set `APP_UID` in `.env` to the output of `id -u` and recreate the workers.
 - **Browser descriptor error:** Both workers share `aiwta-playwright-worker:local` (Playwright 1.65.2, Chromium + WebKit only — no Firefox). Rebuild with `corepack pnpm workers:build` after dependency changes.
 - **`workers:up` feels slow / reinstalls deps:** That only happens on image rebuild. Use `workers:up` for env/restart (no rebuild). Use `workers:build` when lockfile, Dockerfile, packages, or worker source need a new image.
 

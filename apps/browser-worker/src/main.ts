@@ -1,4 +1,4 @@
-import { Worker } from 'bullmq';
+import { Queue, Worker } from 'bullmq';
 import { prisma } from '@aiwta/database';
 import {
   redactSensitiveText,
@@ -11,6 +11,7 @@ import { validateGeneratedScenarios } from '@aiwta/scenario-engine';
 import { validateTargetUrl, TargetPolicyError } from '@aiwta/security';
 import { ensureLocalDirectories, removeScanFiles } from '@aiwta/storage';
 import { inspectViewport } from './inspect';
+import { closeAbandonedScans, failScan, recordEvent } from './scan-status';
 
 const queueName = 'browser-inspection';
 const log = (message: string, context?: string) =>
@@ -52,26 +53,6 @@ async function setStage(
   });
   if (updated.count === 0) throw new ScanCancelledError();
   await recordEvent(scanId, stage, status, message, metadata);
-}
-
-async function recordEvent(
-  scanId: string,
-  stage: string,
-  status: string,
-  message: string,
-  metadata?: object,
-) {
-  await prisma.scanStageEvent.create({
-    data: { scanId, stage, status, message, ...(metadata ? { metadata } : {}) },
-  });
-}
-
-async function failScan(scanId: string, code: string, message: string) {
-  const failed = await prisma.scan.updateMany({
-    where: { id: scanId, status: { not: 'CANCELLED' } },
-    data: { status: 'FAILED', currentStage: 'FAILED', errorCode: code, errorMessage: message },
-  });
-  if (failed.count) await recordEvent(scanId, 'FAILED', 'FAILED', message, { code });
 }
 
 function responsiveFindings(observations: PageObservation[]) {
@@ -341,6 +322,14 @@ void ensureLocalDirectories()
         lockDuration: Number(process.env.BROWSER_JOB_TIMEOUT_MS || 180000) + 30000,
       },
     );
+    const queue = new Queue(queueName, { connection: redisConnection() });
+    const sweep = () => {
+      void closeAbandonedScans(queue).catch((error) =>
+        log(`Could not check for abandoned scans: ${redactSensitiveText(String(error))}`),
+      );
+    };
+    sweep();
+    setInterval(sweep, 60000).unref();
     worker.on('ready', () =>
       log(
         `Connected to Redis and listening for browser-inspection jobs (concurrency=${concurrency}).`,
@@ -357,10 +346,16 @@ void ensureLocalDirectories()
         ).catch(() => undefined);
     });
     process.on('SIGTERM', () => {
-      void worker.close().finally(() => prisma.$disconnect());
+      void worker
+        .close()
+        .finally(() => queue.close())
+        .finally(() => prisma.$disconnect());
     });
     process.on('SIGINT', () => {
-      void worker.close().finally(() => prisma.$disconnect());
+      void worker
+        .close()
+        .finally(() => queue.close())
+        .finally(() => prisma.$disconnect());
     });
   })
   .catch((error) => {

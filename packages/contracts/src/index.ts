@@ -111,6 +111,16 @@ export const EVIDENCE_TEXT_LIMITS = {
   consoleIssue: 500,
 } as const;
 
+/** Shortens text for storage. A cut through an emoji leaves half a character, which PostgreSQL refuses, like NUL. */
+export function clip(text: string, limit: number): string {
+  return text
+    .slice(0, limit)
+    .replace(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|\0/g,
+      '\uFFFD',
+    );
+}
+
 /** Redacted or possibly truncated text can never equal what the page shows, so it must not become an assertion. */
 export function isAssertableText(text: string, limit: number): boolean {
   return text.trim().length > 0 && text.length < limit && !text.includes('[redacted-');
@@ -133,6 +143,8 @@ export const ObservationElementSchema = z.object({
   required: z.boolean().optional(),
   /** False when the locator a generated test would use did not find this element during the scan. */
   locatorVerified: z.boolean().optional(),
+  /** How many visible elements that locator found, when more than one. */
+  matchCount: z.number().int().positive().optional(),
   /** What clicking this control did during the scan. Set only when the click was tried and undone. */
   behavior: z.enum(['toggles', 'scrolls_to_anchor']).optional(),
   /** The `#id` that a `scrolls_to_anchor` link points to. */
@@ -162,6 +174,7 @@ export const PageObservationSchema = z.object({
         level: z.number().int().min(1).max(6),
         text: z.string().min(1).max(EVIDENCE_TEXT_LIMITS.heading),
         locatorVerified: z.boolean().optional(),
+        matchCount: z.number().int().positive().optional(),
         evidenceId: z.string().min(1),
       }),
     )
@@ -191,6 +204,8 @@ export const PageObservationSchema = z.object({
   metaDescription: z.string().max(EVIDENCE_TEXT_LIMITS.title).optional(),
   elements: z.array(ObservationElementSchema).max(200),
   documentOverflow: z.boolean().optional(),
+  /** Uncaught exceptions while the page loaded. Missing in scans from before this was recorded. */
+  scriptErrorCount: z.number().int().nonnegative().optional(),
   consoleIssues: z.array(z.string().max(EVIDENCE_TEXT_LIMITS.consoleIssue)).max(30).default([]),
   screenshotArtifactId: z.string().optional(),
   evidenceArtifactId: z.string().optional(),
@@ -213,6 +228,7 @@ export const ScenarioStepSchema = z
       'meta_description',
       'disclosure_toggles',
       'anchor_scrolls',
+      'no_script_errors',
     ]),
     expected: z.string().min(1).max(300),
     /**
@@ -220,6 +236,8 @@ export const ScenarioStepSchema = z
      * landmark_visible: the ARIA role. anchor_scrolls: the `#id`.
      */
     value: z.string().min(1).max(2048).optional(),
+    /** For repeated controls, such as "Add to cart": half as many as the scan saw, because lists change. */
+    minCount: z.number().int().min(2).optional(),
     evidenceId: z.string().min(1),
     elementId: z.string().optional(),
     viewportProjectIds: z
@@ -294,7 +312,9 @@ export interface StageEventDto {
 export function redactSensitiveText(value: string): string {
   return value
     .replace(/[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,255}\.[A-Z]{2,}/gi, '[redacted-email]')
-    .replace(/\b(?:\+?\d[\d\s().-]{8,40}\d)\b/g, '[redacted-phone]')
+    .replace(/\b(?:\+?\d[\d\s().-]{8,40}\d)\b/g, (match) =>
+      /^\d{4}-\d{2}-\d{2}$/.test(match) ? match : '[redacted-phone]',
+    )
     .replace(/\b(?:\d[ -]*?){13,19}\b/g, '[redacted-number]')
     .replace(/\b(?:sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~+/-]+=*)\b/gi, '[redacted-secret]')
     .replace(
