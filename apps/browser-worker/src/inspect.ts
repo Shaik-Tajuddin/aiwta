@@ -239,7 +239,7 @@ async function captureByScrolling(page: Page, screen: number): Promise<Buffer | 
       .join('')}`,
   );
   // Loaded is not decoded: WebKit would leave some of the pictures blank.
-  await page.evaluate(() => Promise.all([...document.images].map((image) => image.decode())));
+  await page.evaluate(() => Promise.all(Array.from(document.images, (image) => image.decode())));
   return fullPicture(page);
 }
 
