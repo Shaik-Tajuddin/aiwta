@@ -86,6 +86,12 @@ function maxRepairAttempts(): number {
   return Number.isFinite(configured) ? Math.max(0, Math.min(2, Math.floor(configured))) : 2;
 }
 
+const notReviewable = () =>
+  new BadRequestException({
+    code: 'REPAIR_PROPOSAL_NOT_REVIEWABLE',
+    message: 'Only a pending, bounded repair proposal can be approved or rejected.',
+  });
+
 @Injectable()
 export class RepairsService {
   constructor(private readonly queues: QueueService) {}
@@ -234,15 +240,15 @@ export class RepairsService {
         code: 'REPAIR_PROPOSAL_NOT_FOUND',
         message: 'Repair proposal not found.',
       });
-    if (proposal.status !== 'PROPOSED')
-      throw new BadRequestException({
-        code: 'REPAIR_PROPOSAL_NOT_REVIEWABLE',
-        message: 'Only a pending, bounded repair proposal can be approved or rejected.',
-      });
+    if (proposal.status !== 'PROPOSED') throw notReviewable();
     if (action === 'reject') {
-      const rejected = await prisma.repairProposal.update({
-        where: { id: proposalId },
+      const claimed = await prisma.repairProposal.updateMany({
+        where: { id: proposalId, status: 'PROPOSED' },
         data: { status: 'REJECTED', reviewedAt: new Date() },
+      });
+      if (claimed.count === 0) throw notReviewable();
+      const rejected = await prisma.repairProposal.findUniqueOrThrow({
+        where: { id: proposalId },
         include: { rerun: { select: { id: true, status: true } } },
       });
       return proposalDto(rejected);
@@ -338,12 +344,18 @@ export class RepairsService {
             proposalId: proposal.id,
             attempt: proposal.attempt,
             sourceProjectId: proposal.sourceProject.id,
-            patch,
+            patch: patch.data,
             evidenceIds: proposal.evidenceIds,
           },
         ],
       };
       const { appliedProject, updated } = await prisma.$transaction(async (transaction) => {
+        // Claim it first: a second review waits here, then finds it taken.
+        const claimed = await transaction.repairProposal.updateMany({
+          where: { id: proposal.id, status: 'PROPOSED' },
+          data: { status: 'APPLIED', reviewedAt: new Date() },
+        });
+        if (claimed.count === 0) throw notReviewable();
         const created = await transaction.generatedProject.create({
           data: {
             id: projectId,
@@ -366,7 +378,7 @@ export class RepairsService {
         });
         const reviewed = await transaction.repairProposal.update({
           where: { id: proposal.id },
-          data: { status: 'APPLIED', appliedProjectId: created.id, reviewedAt: new Date() },
+          data: { appliedProjectId: created.id },
           include: { rerun: { select: { id: true, status: true } } },
         });
         return { appliedProject: created, updated: reviewed };

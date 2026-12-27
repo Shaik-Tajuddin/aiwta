@@ -83,7 +83,7 @@ services:
       HOME: /tmp
       DATABASE_URL: ${DATABASE_URL_DOCKER:?Set DATABASE_URL_DOCKER in .env}
       REDIS_URL: ${REDIS_URL_DOCKER:?Set REDIS_URL_DOCKER in .env}
-      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      AI_PROVIDER: ${AI_PROVIDER:-engine}
       AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
       AI_MODEL: ${AI_MODEL:-}
       AI_API_KEY: ${AI_API_KEY:-}
@@ -187,6 +187,9 @@ services:
       LOCAL_DATA_ROOT: /workspace/.local
       DEV_TARGET_ALLOWLIST: ${DEV_TARGET_ALLOWLIST:-golden-site:8080}
       MAX_REPAIR_ATTEMPTS: ${MAX_REPAIR_ATTEMPTS:-2}
+      AI_PROVIDER: ${AI_PROVIDER:-engine}
+      # For "Build prompt". The key stays with the worker.
+      AI_SYSTEM_PROMPT: ${AI_SYSTEM_PROMPT:-}
     volumes:
       - ./.local:/workspace/.local
     depends_on:

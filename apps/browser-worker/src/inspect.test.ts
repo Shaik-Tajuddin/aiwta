@@ -1,6 +1,7 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, promises as fs } from 'node:fs';
+import { createSocket } from 'node:dgram';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -37,6 +38,16 @@ const behaviorPage = `<!doctype html><html lang="en-GB"><meta charset="utf-8"><t
   </main><footer>Bottom</footer>`;
 const oneWayPage = `<!doctype html><title>One way</title>
   <button aria-expanded="false" onclick="this.setAttribute('aria-expanded', 'true')">Open</button>`;
+const rtcPage = (
+  port: number,
+) => `<!doctype html><title>Calls</title><h1>Calls</h1><iframe></iframe><script>
+  for (const view of [window, document.querySelector('iframe').contentWindow]) {
+    if (!view.RTCPeerConnection) continue;
+    const peer = new view.RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${port}' }] });
+    peer.createDataChannel('x');
+    peer.createOffer().then((offer) => peer.setLocalDescription(offer));
+  }</script>`;
+let rtcPort = 0;
 let oneWayLoads = 0;
 let writes: string[] = [];
 let allowed: http.Server;
@@ -70,6 +81,8 @@ before(async () => {
         );
     else if (request.url === '/behaviors')
       response.writeHead(200, { 'content-type': 'text/html' }).end(behaviorPage);
+    else if (request.url === '/rtc')
+      response.writeHead(200, { 'content-type': 'text/html' }).end(rtcPage(rtcPort));
     else if (request.url === '/one-way') {
       oneWayLoads += 1;
       response.writeHead(200, { 'content-type': 'text/html' }).end(oneWayPage);
@@ -177,6 +190,22 @@ for (const [id, engine] of [
         TargetPolicyError,
       );
       assert.equal(internalHits, 0);
+    },
+  );
+  test(
+    `${id}: WebRTC cannot send past the proxy`,
+    { skip: !installed && 'browser not installed' },
+    async () => {
+      let packets = 0;
+      const socket = createSocket('udp4').on('message', () => (packets += 1));
+      await new Promise<void>((resolve) => socket.bind(0, '127.0.0.1', resolve));
+      rtcPort = socket.address().port;
+      try {
+        await inspectViewport('scan-test', `${origin}/rtc`, id, policy);
+        assert.equal(packets, 0);
+      } finally {
+        socket.close();
+      }
     },
   );
   test(

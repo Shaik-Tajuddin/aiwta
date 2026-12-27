@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { redactSensitiveText } from '@aiwta/contracts';
 import { buildEngineScenarios } from '@aiwta/scenario-engine';
 import {
@@ -165,5 +167,43 @@ test('the engine is the default provider and mock is its old name', async () => 
     }
   } finally {
     if (previous !== undefined) process.env.AI_PROVIDER = previous;
+  }
+});
+
+test('retries without the parameters that newer models reject', async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const server = http.createServer((request, response) => {
+    let text = '';
+    request.on('data', (chunk) => (text += chunk));
+    request.on('end', () => {
+      const body = JSON.parse(text) as Record<string, unknown>;
+      bodies.push(body);
+      const rejected = ['max_tokens', 'temperature'].find((name) => name in body);
+      response
+        .writeHead(rejected ? 400 : 200, { 'content-type': 'application/json' })
+        .end(
+          JSON.stringify(
+            rejected
+              ? { error: { message: `Unsupported parameter: '${rejected}'.`, param: rejected } }
+              : { choices: [{ message: { content: '{"scenarios":[]}' } }] },
+          ),
+        );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const input = {
+    observations: [],
+    provider: 'openai-compatible',
+    baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    model: 'new-model',
+    apiKey: 'test',
+    maxOutputTokens: 77,
+  };
+  try {
+    assert.deepEqual((await generateScenarios(input)).scenarios, []);
+    assert.equal(bodies.length, 3);
+    assert.equal(bodies[2]!.max_completion_tokens, 77);
+  } finally {
+    server.close();
   }
 });

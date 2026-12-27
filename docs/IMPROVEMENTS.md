@@ -16,19 +16,23 @@ The app opens web pages that other people control. That makes network isolation 
 
 ## Added in this round
 
-| Improvement                                                                  | Where                                                                                                  |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| The whole app runs in containers, with migrations applied automatically      | [docker-compose.yml](../docker-compose.yml), [app.Dockerfile](../infrastructure/docker/app.Dockerfile) |
-| Optional shared password; a published port without one refuses every request | [middleware.ts](../apps/web/middleware.ts)                                                             |
-| Writes from other websites are refused                                       | [main.ts](../apps/api/src/main.ts)                                                                     |
-| All browser traffic passes through a proxy that blocks private addresses     | [security/src/index.ts](../packages/security/src/index.ts)                                             |
-| Every offered check has already passed against the live page during the scan | [inspect.ts](../apps/browser-worker/src/inspect.ts)                                                    |
-| Runs whose worker died or whose job was lost are closed automatically        | [test-runner/src/main.ts](../apps/test-runner/src/main.ts)                                             |
-| A page stuck in a script can no longer hold the scan worker                  | [inspect.ts](../apps/browser-worker/src/inspect.ts)                                                    |
-| A built-in [test engine](TEST_ENGINE.md) that needs no AI                    | [scenario-engine](../packages/scenario-engine/src/index.ts)                                            |
-| Images less than half their former size                                      | [DOCKER_OPTIMIZATION_REPORT.md](optimization/DOCKER_OPTIMIZATION_REPORT.md)                            |
-| Host ports are configurable, so the app can run next to other projects       | [.env.example](../.env.example)                                                                        |
-| Tests that use real browsers, and a CI workflow (not yet run on GitHub)      | [ci.yml](../.github/workflows/ci.yml)                                                                  |
+| Improvement                                                                                                                | Where                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| The whole app runs in containers, with migrations applied automatically                                                    | [docker-compose.yml](../docker-compose.yml), [app.Dockerfile](../infrastructure/docker/app.Dockerfile) |
+| Optional shared password; a published port without one refuses every request                                               | [middleware.ts](../apps/web/middleware.ts)                                                             |
+| Writes from other websites are refused                                                                                     | [main.ts](../apps/api/src/main.ts)                                                                     |
+| All browser traffic passes through a proxy that blocks private addresses                                                   | [security/src/index.ts](../packages/security/src/index.ts)                                             |
+| Every offered check has already passed against the live page during the scan                                               | [inspect.ts](../apps/browser-worker/src/inspect.ts)                                                    |
+| Runs whose worker died or whose job was lost are closed automatically                                                      | [test-runner/src/main.ts](../apps/test-runner/src/main.ts)                                             |
+| A page stuck in a script can no longer hold the scan worker                                                                | [inspect.ts](../apps/browser-worker/src/inspect.ts)                                                    |
+| A built-in [test engine](TEST_ENGINE.md) that needs no AI                                                                  | [scenario-engine](../packages/scenario-engine/src/index.ts)                                            |
+| Images less than half their former size                                                                                    | [DOCKER_OPTIMIZATION_REPORT.md](optimization/DOCKER_OPTIMIZATION_REPORT.md)                            |
+| Host ports are configurable, so the app can run next to other projects                                                     | [.env.example](../.env.example)                                                                        |
+| Approve all ready scenarios at once, undo a review, and see link targets and browser profiles                              | [workspace/page.tsx](../apps/web/app/workspace/page.tsx)                                               |
+| WebRTC is removed from scanned and tested pages, because it bypassed the network cut                                       | [page-checks.ts](../packages/code-generator/src/page-checks.ts)                                        |
+| Requests no longer hang when Redis is down                                                                                 | [queue.service.ts](../apps/api/src/queue.service.ts)                                                   |
+| AI request parameters that a model rejects are replaced and the request is sent again (tested with a stand-in server only) | [ai-provider](../packages/ai-provider/src/index.ts)                                                    |
+| Tests that use real browsers, and a CI workflow (not yet run on GitHub)                                                    | [ci.yml](../.github/workflows/ci.yml)                                                                  |
 
 ## P1: before a shared server
 
@@ -50,25 +54,21 @@ The app opens web pages that other people control. That makes network isolation 
 
 ## Product gaps
 
-| Gap                                                                      | Why it matters                                                                                                     |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| Interaction checks cover only menus, FAQ entries and in-page links       | Forms, filters, carts and multi-step flows are not tested. They need a test environment where changes are allowed. |
-| No login to the target site                                              | Most staging sites need it                                                                                         |
-| One page per scan                                                        | A site needs many scans                                                                                            |
-| No visual comparison or accessibility checks                             | Both are common reasons to buy a tool like this                                                                    |
-| No scheduled runs or CI trigger                                          | Regression tests are most useful when they run by themselves                                                       |
-| Titles and descriptions cannot be edited in the dashboard                | The API already supports it                                                                                        |
-| An approved or excluded scenario cannot be changed back in the dashboard | The API already supports `needs_review`                                                                            |
+| Gap                                                                | Why it matters                                                                                                     |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Interaction checks cover only menus, FAQ entries and in-page links | Forms, filters, carts and multi-step flows are not tested. They need a test environment where changes are allowed. |
+| No login to the target site                                        | Most staging sites need it                                                                                         |
+| One page per scan                                                  | A site needs many scans                                                                                            |
+| No visual comparison or accessibility checks                       | Both are common reasons to buy a tool like this                                                                    |
+| No scheduled runs or CI trigger                                    | Regression tests are most useful when they run by themselves                                                       |
+| Titles and descriptions cannot be edited in the dashboard          | The API already supports it                                                                                        |
 
 ## Smaller fixes and optimisations
 
-- **Newer OpenAI models:** the request sends `max_tokens` and `temperature`. Some newer models reject these, so make them configurable.
 - **Scan speed:** browser profiles are inspected one after another. Running them in parallel would shorten scans but needs more memory.
-- **Polling:** the dashboard reloads the full scan every 2.5 seconds. Poll only while a scan or run is active, or push updates.
-- **Fonts:** the dashboard build downloads Google Fonts and fails when that is unavailable. Store the fonts in the repository.
 - **Unused columns:** `TestRun.baseUrlHash` is never used, and `logPath`, `projectPath` and `screenshotKey` look write-only. Drop them in a migration.
 - **Dashboard code:** [workspace/page.tsx](../apps/web/app/workspace/page.tsx) holds the whole interface in one file. Split it before adding features.
 - **Status values:** statuses are free text in the database. Use enums.
 - **Lint:** `pnpm lint` only runs the type checker. Add ESLint.
-- **WebRTC:** neither the network proxy nor the network cut before clicks covers it. Disable it in the browser.
-- **Test time:** the demo page's 120 tests take about two and a half minutes. Leave out the tests that do not apply to a profile instead of skipping them, and raise the worker count on larger machines.
+- **Cancelling a test run:** only scans can be cancelled. A test run always finishes, which can take several minutes.
+- **Test time:** a full run of the demo page (117 tests, including the install) took 4 minutes 20 seconds. Leave out the tests that do not apply to a profile instead of skipping them, and raise the worker count on larger machines.

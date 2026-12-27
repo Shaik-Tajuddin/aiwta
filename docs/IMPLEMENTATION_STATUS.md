@@ -26,9 +26,10 @@ Updated: 2026-12-27
 
 - `pnpm test`, `pnpm build` and `pnpm lint` pass, including tests that drive real Chromium and WebKit browsers.
 - All images build, and the checked-in migration applies to a clean PostgreSQL 18 database.
-- Golden fixture through the running app with the built-in engine, no AI, and all three profiles: 40 scenarios; 98 tests passed, 22 skipped because the check does not apply to that profile, 0 failed. The screenshot, project ZIP and report downloads work.
+- Golden fixture through the running app with the built-in engine, no AI, and all three profiles: 39 of 40 scenarios approved; 95 tests passed, 22 skipped because the check does not apply to that profile, 0 failed. An earlier run had one WebKit click timeout while the machine was also compiling; the rerun passed. The screenshot, project ZIP and report downloads work.
 - Repair on a page with a delayed heading: failure, diagnosis, approval and a scoped rerun that ended as `VERIFIED`.
-- Failure cases: HTTP 503 page, redirect to an internal address, cancelling a running scan, Redis outage, and abandoned runs.
+- API tests against a real PostgreSQL database: ordering, bulk approval, simultaneous exports and reviews, deleting during a run, and Redis outage.
+- Failure cases: HTTP 503 page, deleting a scan while it is inspected, redirect to an internal address, cancelling a running scan, Redis outage, and abandoned runs.
 
 ## Not validated
 

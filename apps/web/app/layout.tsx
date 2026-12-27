@@ -1,18 +1,21 @@
 import type { Metadata } from 'next';
-import { IBM_Plex_Sans, JetBrains_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 
-const sans = IBM_Plex_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+// In the repository, so that a build needs no network. Latin subsets, variable weight.
+const sans = localFont({
+  src: './fonts/ibm-plex-sans-latin.woff2',
+  weight: '400 700',
   variable: '--font-sans',
+  fallback: ['ui-sans-serif', 'system-ui', 'sans-serif'],
   display: 'swap',
 });
 
-const mono = JetBrains_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
+const mono = localFont({
+  src: './fonts/jetbrains-mono-latin.woff2',
+  weight: '400 600',
   variable: '--font-mono',
+  fallback: ['ui-monospace', 'monospace'],
   display: 'swap',
 });
 

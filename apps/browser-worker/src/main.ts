@@ -9,7 +9,7 @@ import {
 import { generateScenarios } from '@aiwta/ai-provider';
 import { validateGeneratedScenarios } from '@aiwta/scenario-engine';
 import { validateTargetUrl, TargetPolicyError } from '@aiwta/security';
-import { ensureLocalDirectories } from '@aiwta/storage';
+import { ensureLocalDirectories, removeScanFiles } from '@aiwta/storage';
 import { inspectViewport } from './inspect';
 
 const queueName = 'browser-inspection';
@@ -332,6 +332,8 @@ void ensureLocalDirectories()
         const scanId = typeof job.data?.scanId === 'string' ? job.data.scanId : '';
         if (!scanId) throw new Error('Queue job is missing scanId.');
         await processScan(scanId);
+        // The scan was deleted while it ran, so nothing else would remove the files written since.
+        if (!(await prisma.scan.count({ where: { id: scanId } }))) await removeScanFiles(scanId);
       },
       {
         connection: redisConnection(),

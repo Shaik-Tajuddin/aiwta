@@ -2,7 +2,7 @@
  * Locators and click checks shared by the scan and the exported tests. The generator copies this
  * compiled file into every project, so a check that passed during the scan runs unchanged later.
  */
-import type { Locator, Page } from '@playwright/test';
+import type { BrowserContext, Locator, Page } from '@playwright/test';
 
 export type Role = Parameters<Page['getByRole']>[0];
 
@@ -28,6 +28,13 @@ const disclosure = (page: Page, name: string) => {
 /** Scripts attach click handlers late, so wait (with a limit) for the page to settle. */
 export const settle = (page: Page) =>
   page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => undefined);
+
+/** WebRTC sends UDP past the proxy, so pages do not get it. Call before opening a page. */
+export const blockWebRtc = (context: BrowserContext) =>
+  context.addInitScript(() => {
+    for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection'])
+      Reflect.deleteProperty(window, name);
+  });
 
 /**
  * Cuts the page off from every server before a click, so that no click can save, buy or delete.

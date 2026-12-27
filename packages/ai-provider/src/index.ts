@@ -261,14 +261,18 @@ export function assertSafeBaseUrl(baseUrl: string): string {
   return parsed.toString().replace(/\/$/, '');
 }
 
+/** `mock` is the old name of the engine, still found in existing .env files. */
+export function resolveProvider(raw: string | undefined = process.env.AI_PROVIDER): string {
+  const provider = (raw ?? '').trim().toLowerCase();
+  return !provider || provider === 'mock' ? 'engine' : provider;
+}
+
 export async function generateScenarios(
   input: GenerateScenarioInput,
 ): Promise<GenerateScenarioResult> {
-  const provider =
-    (input.provider ?? process.env.AI_PROVIDER ?? '').trim().toLowerCase() || 'engine';
+  const provider = resolveProvider(input.provider);
   const promptVersion = 'scenario-v1';
-  // `mock` is the old name, still found in existing .env files.
-  if (provider === 'engine' || provider === 'mock') {
+  if (provider === 'engine') {
     return {
       scenarios: buildEngineScenarios({
         observations: input.observations,
@@ -323,14 +327,29 @@ export async function generateScenarios(
     ],
   };
   if (reasoningEffort) requestBody.reasoning_effort = reasoningEffort;
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const send = () =>
+    fetch(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
       body: JSON.stringify(requestBody),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal,
     });
+  let response: Response;
+  let detail = '';
+  try {
+    response = await send();
+    // Newer OpenAI models reject these two, and report one at a time.
+    while (response.status === 400) {
+      detail = summarizeProviderErrorBody(await response.text());
+      if ('max_tokens' in requestBody && detail.includes('max_tokens')) {
+        requestBody.max_completion_tokens = requestBody.max_tokens;
+        delete requestBody.max_tokens;
+      } else if ('temperature' in requestBody && detail.includes('temperature'))
+        delete requestBody.temperature;
+      else break;
+      response = await send();
+    }
   } catch (error) {
     if (error instanceof Error && error.name === 'TimeoutError')
       throw new AiProviderError('AI_TIMEOUT', `AI request timed out after ${timeoutMs} ms.`);
@@ -341,7 +360,7 @@ export async function generateScenarios(
   }
   if (!response.ok) {
     const status = response.status;
-    const detail = summarizeProviderErrorBody(await response.text().catch(() => ''));
+    if (status !== 400) detail = summarizeProviderErrorBody(await response.text().catch(() => ''));
     const hint = detail ? `${providerStatusHint(status)} ${detail}` : providerStatusHint(status);
     throw new AiProviderError('AI_PROVIDER_ERROR', `AI request failed. ${hint}`);
   }

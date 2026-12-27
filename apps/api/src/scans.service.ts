@@ -1,20 +1,22 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import {
   ComposePromptSchema,
   CreateScanSchema,
   PageObservationSchema,
   ReviewScenarioSchema,
+  ScenarioPrioritySchema,
   TestScenarioSchema,
   isExecutableScenario,
   viewportProjectIds as knownViewportProjectIds,
+  type TestScenario,
   type ViewportProjectId,
 } from '@aiwta/contracts';
 import { composeScenarioPrompt, resolveSystemPrompt } from '@aiwta/ai-provider';
 import { prisma } from '@aiwta/database';
 import { validateTargetUrl, normalizeUrlForDisplay, TargetPolicyError } from '@aiwta/security';
-import { artifactPath, removeScanFiles } from '@aiwta/storage';
+import { artifactPath, projectPath, removeScanFiles } from '@aiwta/storage';
 import { generateProject as createProjectFiles, zipProject } from '@aiwta/code-generator';
 import { validateGeneratedScenarios } from '@aiwta/scenario-engine';
 import { QueueService } from './queue.service';
@@ -26,6 +28,16 @@ const CANCELLABLE = [
   'INSPECTING',
   'GENERATING_SCENARIOS',
 ];
+
+// The database would sort these words alphabetically.
+const priorityRank = (priority: string) =>
+  (ScenarioPrioritySchema.options as string[]).indexOf(priority);
+
+const queueUnavailable = () =>
+  new BadRequestException({
+    code: 'QUEUE_UNAVAILABLE',
+    message: 'Could not reach the job queue. Confirm Redis is running.',
+  });
 
 @Injectable()
 export class ScansService {
@@ -85,7 +97,7 @@ export class ScansService {
     });
     try {
       await this.queues.enqueueScan(scan.id);
-    } catch (error) {
+    } catch {
       await prisma.scan.update({
         where: { id: scan.id },
         data: {
@@ -95,10 +107,7 @@ export class ScansService {
           errorMessage: 'Could not enqueue the scan. Confirm Redis is running.',
         },
       });
-      throw new BadRequestException({
-        code: 'QUEUE_UNAVAILABLE',
-        message: 'Could not enqueue the scan. Confirm Redis is running.',
-      });
+      throw queueUnavailable();
     }
     return { scanId: scan.id, status: 'QUEUED', createdAt: scan.createdAt.toISOString() };
   }
@@ -139,9 +148,10 @@ export class ScansService {
       where: { id: scanId },
       include: {
         observations: { orderBy: { viewportProjectId: 'asc' } },
-        scenarios: { orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }] },
+        scenarios: { orderBy: { createdAt: 'asc' } },
         stageEvents: { orderBy: { createdAt: 'asc' } },
-        responsiveFindings: { orderBy: { severity: 'asc' } },
+        // 'low' before 'info': the more serious one first.
+        responsiveFindings: { orderBy: { severity: 'desc' } },
         projects: {
           orderBy: { version: 'desc' },
           include: {
@@ -161,6 +171,7 @@ export class ScansService {
       },
     });
     if (!scan) throw new NotFoundException({ code: 'SCAN_NOT_FOUND', message: 'Scan not found.' });
+    scan.scenarios.sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority));
     const config = scan.config as {
       viewportProjectIds?: string[];
       scenarioPrompt?: string;
@@ -196,6 +207,7 @@ export class ScansService {
         evidenceClass: item.evidenceClass,
         confidence: item.confidence,
         reviewStatus: item.reviewStatus,
+        executable: isExecutableScenario(item as unknown as TestScenario),
         risk: item.risk,
         requirementRef: item.requirementRef,
       })),
@@ -291,6 +303,16 @@ export class ScansService {
     const existing = await prisma.testScenario.findFirst({ where: { id: scenarioId, scanId } });
     if (!existing)
       throw new NotFoundException({ code: 'SCENARIO_NOT_FOUND', message: 'Scenario not found.' });
+    // Generation would drop it silently, so do not let it look approved.
+    if (
+      input.data.reviewStatus === 'approved' &&
+      !isExecutableScenario(existing as unknown as TestScenario)
+    )
+      throw new BadRequestException({
+        code: 'SCENARIO_NOT_EXECUTABLE',
+        message:
+          'This scenario is not fully backed by captured evidence, so it cannot become a test. Exclude it, or scan again.',
+      });
     const updated = await prisma.testScenario.update({
       where: { id: scenarioId },
       data: {
@@ -305,6 +327,16 @@ export class ScansService {
       title: updated.title,
       description: updated.description,
     };
+  }
+
+  /** Approves the scenarios that passed every evidence check and that nobody has reviewed yet. */
+  async approveReady(scanId: string) {
+    await this.assertScan(scanId);
+    const { count } = await prisma.testScenario.updateMany({
+      where: { scanId, reviewStatus: 'ready' },
+      data: { reviewStatus: 'approved' },
+    });
+    return { approvedCount: count };
   }
 
   async generateProject(scanId: string) {
@@ -357,41 +389,55 @@ export class ScansService {
 
     const projectId = randomUUID();
     const projectCount = await prisma.generatedProject.count({ where: { scanId } });
-    const generated = await createProjectFiles({
-      projectId,
-      scanId,
-      name: `aiwta-${projectId.slice(0, 8)}`,
-      scenarios: executable,
-    });
+    const version = projectCount + 1;
     const zipKey = `${scanId}/${projectId}-project.zip`;
     const zipAbsolutePath = artifactPath(zipKey);
-    await zipProject(generated.directory, zipAbsolutePath);
-    const project = await prisma.generatedProject.create({
-      data: {
-        id: projectId,
+    try {
+      const generated = await createProjectFiles({
+        projectId,
         scanId,
-        version: projectCount + 1,
-        status: 'READY',
-        projectPath: projectId,
-        zipPath: zipKey,
-        manifest: generated.manifest as object,
-      },
-    });
-    const zipBytes = await fs.readFile(zipAbsolutePath);
-    const { createHash } = await import('node:crypto');
-    await prisma.evidenceArtifact.create({
-      data: {
-        scanId,
-        type: 'project_zip',
-        storageKey: zipKey,
-        sha256: createHash('sha256').update(zipBytes).digest('hex'),
-        metadata: { projectId, bytes: zipBytes.length },
-      },
-    });
-    await prisma.scan.update({
-      where: { id: scanId },
-      data: { status: 'PROJECT_READY', currentStage: 'PROJECT_READY' },
-    });
+        name: `aiwta-${projectId.slice(0, 8)}`,
+        scenarios: executable,
+      });
+      await zipProject(generated.directory, zipAbsolutePath);
+      const zipBytes = await fs.readFile(zipAbsolutePath);
+      await prisma.$transaction([
+        prisma.generatedProject.create({
+          data: {
+            id: projectId,
+            scanId,
+            version,
+            status: 'READY',
+            projectPath: projectId,
+            zipPath: zipKey,
+            manifest: generated.manifest as object,
+          },
+        }),
+        prisma.evidenceArtifact.create({
+          data: {
+            scanId,
+            type: 'project_zip',
+            storageKey: zipKey,
+            sha256: createHash('sha256').update(zipBytes).digest('hex'),
+            metadata: { projectId, bytes: zipBytes.length },
+          },
+        }),
+        prisma.scan.update({
+          where: { id: scanId },
+          data: { status: 'PROJECT_READY', currentStage: 'PROJECT_READY' },
+        }),
+      ]);
+    } catch (error) {
+      await fs.rm(projectPath(projectId), { recursive: true, force: true }).catch(() => undefined);
+      await fs.rm(zipAbsolutePath, { force: true }).catch(() => undefined);
+      // Unique constraint: another request created this version first.
+      if ((error as { code?: string }).code === 'P2002')
+        throw new BadRequestException({
+          code: 'PROJECT_VERSION_CONFLICT',
+          message: 'Another export of this scan just finished. Refresh to see it.',
+        });
+      throw error;
+    }
     await this.stage(
       scanId,
       'PROJECT_READY',
@@ -399,10 +445,11 @@ export class ScansService {
       'Generated an independent Playwright TypeScript project from approved scenarios.',
     );
     return {
-      projectId: project.id,
-      version: project.version,
+      projectId,
+      version,
       scenarioCount: executable.length,
-      downloadUrl: `/api/v1/projects/${project.id}/download`,
+      skippedCount: approvedRows.length - executable.length,
+      downloadUrl: `/api/v1/projects/${projectId}/download`,
     };
   }
 
@@ -486,10 +533,7 @@ export class ScansService {
         where: { id: projectId },
         data: { status: project.status },
       });
-      throw new BadRequestException({
-        code: 'QUEUE_UNAVAILABLE',
-        message: 'Could not enqueue the run. Confirm Redis is running.',
-      });
+      throw queueUnavailable();
     }
     return { executionId: run.id, status: 'QUEUED' };
   }
@@ -521,7 +565,8 @@ export class ScansService {
       data: { status: 'CANCELLED', currentStage: 'CANCELLED' },
     });
     if (cancelled.count === 0) return { id: scanId, status: scan.status };
-    await this.queues.removeScan(scanId);
+    // The worker also stops when it sees CANCELLED, so the scan is cancelled even without Redis.
+    await this.queues.removeScan(scanId).catch(() => undefined);
     await this.stage(scanId, 'CANCELLED', 'INFO', 'Scan cancellation requested.');
     return { id: scanId, status: 'CANCELLED' };
   }
@@ -533,7 +578,10 @@ export class ScansService {
         code: 'SCAN_NOT_RESCANNABLE',
         message: 'Only a failed or cancelled scan can be re-queued with the same id.',
       });
-    if (!(await this.queues.removeScan(scanId)))
+    const removed = await this.queues.removeScan(scanId).catch(() => {
+      throw queueUnavailable();
+    });
+    if (!removed)
       throw new BadRequestException({
         code: 'SCAN_STILL_STOPPING',
         message: 'The previous scan is still stopping. Try again in a moment.',
@@ -581,22 +629,27 @@ export class ScansService {
           errorMessage: 'Could not enqueue the scan. Confirm Redis is running.',
         },
       });
-      throw new BadRequestException({
-        code: 'QUEUE_UNAVAILABLE',
-        message: 'Could not enqueue the scan. Confirm Redis is running.',
-      });
+      throw queueUnavailable();
     }
     return { scanId, status: 'QUEUED' };
   }
 
   async deleteScan(scanId: string) {
-    const scan = await this.assertScan(scanId);
+    await this.assertScan(scanId);
     const projects = await prisma.generatedProject.findMany({
       where: { scanId },
       select: { id: true },
     });
+    // One statement, because the runner would write its report after the files are gone.
+    const deleted = await prisma.scan.deleteMany({
+      where: { id: scanId, projects: { none: { testRuns: { some: { status: 'RUNNING' } } } } },
+    });
+    if (deleted.count === 0)
+      throw new BadRequestException({
+        code: 'SCAN_RUNNING_TESTS',
+        message: 'Tests of this scan are still running. Delete it when they have finished.',
+      });
     await this.queues.removeScan(scanId).catch(() => undefined);
-    await prisma.scan.delete({ where: { id: scan.id } });
     await removeScanFiles(
       scanId,
       projects.map((project) => project.id),

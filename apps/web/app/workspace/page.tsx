@@ -24,6 +24,7 @@ type Scenario = {
   steps: Array<{
     kind: string;
     expected: string;
+    value?: string;
     evidenceId: string;
     viewportProjectIds: string[];
   }>;
@@ -32,6 +33,7 @@ type Scenario = {
   evidenceClass: string;
   confidence: number;
   reviewStatus: string;
+  executable: boolean;
   risk: string;
 };
 type Observation = {
@@ -129,9 +131,18 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     message?: string;
   };
   if (!response.ok)
-    throw new Error(body.error?.message || body.message || `Request failed (${response.status}).`);
+    throw Object.assign(
+      new Error(body.error?.message || body.message || `Request failed (${response.status}).`),
+      { status: response.status },
+    );
   return body as T;
 }
+
+const PIPELINE = ['QUEUED', 'INSPECTING', 'GENERATING_SCENARIOS', 'SCENARIOS_READY'];
+// The API cancels scans only; a test run always finishes.
+const CANCELLABLE = PIPELINE.slice(0, 3);
+const isUnfinished = (status: string) => ['QUEUED', 'RUNNING'].includes(status);
+const POLL_MS = 2500;
 
 function stageLabel(value: string) {
   return value
@@ -313,45 +324,73 @@ export default function HomePage() {
     null,
   );
   const [apiReady, setApiReady] = useState(false);
+  const [provider, setProvider] = useState('');
   const [navOpen, setNavOpen] = useState(false);
   const [view, setView] = useState<'overview' | 'new' | 'scan'>('overview');
   const [pipelineOpen, setPipelineOpen] = useState(true);
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedId;
+  const pollFastRef = useRef(true);
 
   const refresh = useCallback(async (explicitId?: string | null) => {
     try {
       const [list, health] = await Promise.all([
         api<ScanListItem[]>('/scans'),
-        api<{ status: string }>('/health'),
+        api<{ status: string; scenarioProvider: string }>('/health'),
       ]);
       setScans(list);
       setApiReady(health.status === 'ok');
-      const id = explicitId !== undefined ? explicitId : selectedIdRef.current;
-      if (id) {
-        selectedIdRef.current = id;
-        setSelectedId(id);
-        const next = await api<ScanDetail>(`/scans/${id}`);
-        // Another scan may have been selected while this was loading.
-        if (selectedIdRef.current === id) setDetail(next);
-      }
-    } catch (error) {
+      setProvider(health.scenarioProvider);
+    } catch {
+      // The banner reports this; a notice would come back on every poll.
       setApiReady(false);
-      if (error instanceof Error && error.message !== 'Failed to fetch')
-        setNotice({ kind: 'error', text: error.message });
+      return;
+    }
+    const id = explicitId !== undefined ? explicitId : selectedIdRef.current;
+    if (!id) return;
+    selectedIdRef.current = id;
+    setSelectedId(id);
+    try {
+      const next = await api<ScanDetail>(`/scans/${id}`);
+      // Another scan may have been selected while this was loading.
+      if (selectedIdRef.current === id) setDetail(next);
+    } catch (error) {
+      if (selectedIdRef.current !== id) return;
+      if ((error as { status?: number }).status === 404) showOverview();
+      setNotice({
+        kind: 'error',
+        text: error instanceof Error ? error.message : 'Could not load scan.',
+      });
     }
   }, []);
 
   useEffect(() => {
-    void refresh();
+    let ticks = 0;
+    let loading = false;
+    const poll = async () => {
+      if (loading || document.hidden) return;
+      loading = true;
+      await refresh();
+      loading = false;
+    };
+    void poll();
+    // When nothing is running, only every sixth tick asks for changes made in another window.
     const timer = window.setInterval(() => {
-      void refresh();
-    }, 2500);
-    return () => window.clearInterval(timer);
+      ticks += 1;
+      if (pollFastRef.current || ticks % 6 === 0) void poll();
+    }, POLL_MS);
+    const onVisible = () => void poll();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [refresh]);
 
   const approvedCount =
     detail?.scenarios.filter((scenario) => scenario.reviewStatus === 'approved').length ?? 0;
+  const readyScenarioCount =
+    detail?.scenarios.filter((scenario) => scenario.reviewStatus === 'ready').length ?? 0;
   const currentProject = detail?.projects[0];
   const latestRun = detail?.projects
     .flatMap((project) => project.testRuns)
@@ -514,18 +553,45 @@ export default function HomePage() {
     }
   }
 
+  async function approveReady() {
+    if (!detail) return;
+    setBusy(true);
+    try {
+      const result = await api<{ approvedCount: number }>(
+        `/scans/${detail.id}/scenarios/approve-ready`,
+        { method: 'POST', body: '{}' },
+      );
+      await refresh(detail.id);
+      setNotice({
+        kind: 'success',
+        text: `${result.approvedCount} scenarios approved. Undo any you do not want before generating.`,
+      });
+    } catch (error) {
+      setNotice({
+        kind: 'error',
+        text: error instanceof Error ? error.message : 'Could not approve the scenarios.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function generateProject() {
     if (!detail) return;
     setBusy(true);
     try {
-      await api('/scans/' + detail.id + '/generate', {
-        method: 'POST',
-        body: '{}',
-      });
+      const result = await api<{ scenarioCount: number; skippedCount: number }>(
+        `/scans/${detail.id}/generate`,
+        { method: 'POST', body: '{}' },
+      );
       await refresh(detail.id);
       setNotice({
         kind: 'success',
-        text: 'Independent Playwright project generated. You can download it or run the reviewed tests in the isolated worker.',
+        text:
+          `Playwright project generated with ${result.scenarioCount} scenarios. You can download it or run the tests here.` +
+          (result.skippedCount
+            ? ` ${result.skippedCount} approved scenarios were left out because they no longer match the captured evidence.`
+            : ''),
       });
       window.history.replaceState({}, '', window.location.pathname);
     } catch (error) {
@@ -623,9 +689,18 @@ export default function HomePage() {
   async function cancelScan() {
     if (!detail) return;
     try {
-      await api(`/scans/${detail.id}/cancel`, { method: 'POST', body: '{}' });
+      const result = await api<{ status: string }>(`/scans/${detail.id}/cancel`, {
+        method: 'POST',
+        body: '{}',
+      });
       await refresh(detail.id);
-      setNotice({ kind: 'info', text: 'Cancellation requested.' });
+      setNotice({
+        kind: 'info',
+        text:
+          result.status === 'CANCELLED'
+            ? 'Scan cancelled.'
+            : 'The scan had already finished, so nothing was cancelled.',
+      });
     } catch (error) {
       setNotice({
         kind: 'error',
@@ -675,6 +750,10 @@ export default function HomePage() {
       'EXECUTING_TESTS',
     ].includes(scan.status),
   ).length;
+  pollFastRef.current =
+    !apiReady ||
+    activeCount > 0 ||
+    Boolean(detail?.projects.some((item) => item.testRuns.some((run) => isUnfinished(run.status))));
   const failedCount = scans.filter((scan) => scan.status === 'FAILED').length;
   const readyCount = scans.filter((scan) =>
     ['SCENARIOS_READY', 'PROJECT_READY', 'COMPLETED', 'COMPLETED_WITH_ISSUES'].includes(
@@ -997,6 +1076,12 @@ export default function HomePage() {
                         Scenario prompt
                         <span className="optional">Optional</span>
                       </legend>
+                      {provider === 'engine' && (
+                        <p className="field-hint" role="note">
+                          The built-in engine is active. It tests what the page shows and does not
+                          read these fields. Set an AI provider in <code>.env</code> to use them.
+                        </p>
+                      )}
                       <label className="field-label" htmlFor="requirements">
                         Your intent
                       </label>
@@ -1201,37 +1286,39 @@ export default function HomePage() {
                           />
                         </div>
                         <div className="pipeline-list">
-                          {['QUEUED', 'INSPECTING', 'GENERATING_SCENARIOS', 'SCENARIOS_READY'].map(
-                            (stage, index) => {
-                              const found = detail.stageEvents.some(
-                                (event) => event.stage === stage && event.status === 'COMPLETED',
-                              );
-                              const current = detail.currentStage === stage;
-                              return (
-                                <div
-                                  className={`pipeline-step ${found ? 'done' : current ? 'current' : ''}`}
-                                  key={stage}
-                                >
-                                  <div className="pipeline-marker">
-                                    {found ? Icons.check() : index + 1}
-                                  </div>
-                                  <div className="pipeline-copy">
-                                    <strong>{stageLabel(stage)}</strong>
-                                    <small>
-                                      {stage === 'QUEUED'
-                                        ? 'Queued for an isolated browser worker'
-                                        : stage === 'INSPECTING'
-                                          ? `${detail.observations.length} viewport observation(s) captured`
-                                          : stage === 'GENERATING_SCENARIOS'
-                                            ? 'Evidence-linked checks are being prepared'
-                                            : `${detail.scenarios.length} scenarios ready for review`}
-                                    </small>
-                                  </div>
-                                  {current && <span className="mini-spinner" />}
+                          {PIPELINE.map((stage, index) => {
+                            // A stage is done when a later one has started; the last ends the scan.
+                            const found =
+                              detail.stageEvents.some(
+                                (event) => PIPELINE.indexOf(event.stage) > index,
+                              ) ||
+                              (index === PIPELINE.length - 1 &&
+                                detail.stageEvents.some((event) => event.stage === stage));
+                            const current = !found && detail.currentStage === stage;
+                            return (
+                              <div
+                                className={`pipeline-step ${found ? 'done' : current ? 'current' : ''}`}
+                                key={stage}
+                              >
+                                <div className="pipeline-marker">
+                                  {found ? Icons.check() : index + 1}
                                 </div>
-                              );
-                            },
-                          )}
+                                <div className="pipeline-copy">
+                                  <strong>{stageLabel(stage)}</strong>
+                                  <small>
+                                    {stage === 'QUEUED'
+                                      ? 'Queued for an isolated browser worker'
+                                      : stage === 'INSPECTING'
+                                        ? `${detail.observations.length} viewport observation(s) captured`
+                                        : stage === 'GENERATING_SCENARIOS'
+                                          ? 'Evidence-linked checks are being prepared'
+                                          : `${detail.scenarios.length} scenarios ready for review`}
+                                  </small>
+                                </div>
+                                {current && <span className="mini-spinner" />}
+                              </div>
+                            );
+                          })}
                         </div>
                         {detail.errorMessage && (
                           <div className="error-box">
@@ -1240,7 +1327,7 @@ export default function HomePage() {
                           </div>
                         )}
                         <div className="run-actions">
-                          {scanIsActive && (
+                          {CANCELLABLE.includes(detail.status) && (
                             <button
                               className="text-button cancel-button"
                               onClick={() => void cancelScan()}
@@ -1411,7 +1498,8 @@ export default function HomePage() {
                                 {scenario.evidenceClass.replaceAll('_', ' ')}
                               </span>
                             </div>
-                            <p>{scenario.description || scenario.expectedResults.join(' ')}</p>
+                            <p>{scenario.expectedResults.join(' ')}</p>
+                            {scenario.description && <p>{scenario.description}</p>}
                             <div className="scenario-meta">
                               <span>{scenario.category}</span>
                               <span>{scenario.priority} priority</span>
@@ -1421,29 +1509,46 @@ export default function HomePage() {
                               </span>
                             </div>
                             <div className="scenario-assertion">
-                              {scenario.steps.map((step) => (
-                                <span key={step.evidenceId}>
+                              {scenario.steps.map((step, index) => (
+                                <span key={index}>
                                   ✓ {step.kind.replaceAll('_', ' ')}: “{step.expected}”
+                                  {step.value && step.value !== step.expected && ` → ${step.value}`}
+                                  {` · ${step.viewportProjectIds.map(stageLabel).join(', ')}`}
                                 </span>
                               ))}
                             </div>
                           </div>
                         </div>
                         <div className="scenario-actions">
-                          {scenario.reviewStatus === 'approved' ? (
-                            <span className="approved-label">✓ Approved</span>
-                          ) : scenario.reviewStatus === 'excluded' ? (
-                            <span className="excluded-label">Excluded</span>
-                          ) : (
+                          {['approved', 'excluded'].includes(scenario.reviewStatus) ? (
                             <>
-                              <button
-                                className="approve-button"
-                                onClick={() => void reviewScenario(scenario.id, 'approved')}
-                              >
-                                Approve
-                              </button>
+                              <span className={`${scenario.reviewStatus}-label`}>
+                                {scenario.reviewStatus === 'approved' ? '✓ Approved' : 'Excluded'}
+                              </span>
                               <button
                                 className="exclude-button"
+                                aria-label={`Undo review: ${scenario.title}`}
+                                onClick={() => void reviewScenario(scenario.id, 'needs_review')}
+                              >
+                                Undo
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              {scenario.executable ? (
+                                <button
+                                  className="approve-button"
+                                  aria-label={`Approve: ${scenario.title}`}
+                                  onClick={() => void reviewScenario(scenario.id, 'approved')}
+                                >
+                                  Approve
+                                </button>
+                              ) : (
+                                <span className="excluded-label">Not testable: weak evidence</span>
+                              )}
+                              <button
+                                className="exclude-button"
+                                aria-label={`Exclude: ${scenario.title}`}
                                 onClick={() => void reviewScenario(scenario.id, 'excluded')}
                               >
                                 Exclude
@@ -1457,8 +1562,17 @@ export default function HomePage() {
                   <div className="review-footer sticky">
                     <div>
                       <strong>{approvedCount} approved</strong>
-                      <span> · Only read-only, evidence-backed assertions are exported.</span>
+                      <span> · Only evidence-backed checks are exported. Clicks run offline.</span>
                     </div>
+                    {readyScenarioCount > 0 && (
+                      <button
+                        className="secondary-button"
+                        disabled={busy}
+                        onClick={() => void approveReady()}
+                      >
+                        Approve all {readyScenarioCount} ready
+                      </button>
+                    )}
                     <button
                       className="primary-button"
                       disabled={busy || approvedCount === 0}
@@ -1493,7 +1607,10 @@ export default function HomePage() {
                     <div className="project-icon">{Icons.code()}</div>
                     <div className="project-info">
                       <strong>TypeScript · Playwright Test</strong>
-                      <p>Three browser profiles · JSON + HTML reports · Network policy included</p>
+                      <p>
+                        {detail.viewportProjectIds?.map(stageLabel).join(', ')} · JSON + HTML
+                        reports · Network policy included
+                      </p>
                     </div>
                     {currentProject.zipUrl && (
                       <a className="secondary-button" href={currentProject.zipUrl}>

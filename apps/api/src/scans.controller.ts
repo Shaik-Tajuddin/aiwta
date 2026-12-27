@@ -39,6 +39,11 @@ export class ScansController {
     return this.scans.reviewScenario(scanId, scenarioId, body);
   }
 
+  @Post(':scanId/scenarios/approve-ready')
+  approveReady(@Param('scanId', ParseUUIDPipe) scanId: string) {
+    return this.scans.approveReady(scanId);
+  }
+
   @Post(':scanId/generate')
   generate(@Param('scanId', ParseUUIDPipe) scanId: string) {
     return this.scans.generateProject(scanId);

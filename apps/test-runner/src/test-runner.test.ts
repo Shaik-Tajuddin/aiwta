@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { createSocket } from 'node:dgram';
 import { promises as fs } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -39,6 +40,9 @@ test('an exported project compiles, runs, and its real report is read correctly'
   const root = await fs.mkdtemp(path.join(__dirname, '..', '.test-output-'));
   process.env.LOCAL_DATA_ROOT = root;
   const writes: string[] = [];
+  let packets = 0;
+  const udp = createSocket('udp4').on('message', () => (packets += 1));
+  await new Promise<void>((resolve) => udp.bind(0, '127.0.0.1', resolve));
   const server = http.createServer((request, response) => {
     if (request.url === '/write') writes.push(request.method!);
     response.writeHead(200, { 'content-type': 'text/html' }).end(
@@ -52,6 +56,9 @@ test('an exported project compiles, runs, and its real report is read correctly'
 <details><summary>More</summary>Text</details>
 <button aria-expanded="false">Stuck</button>
 <button aria-expanded="false" onclick="this.setAttribute('aria-expanded', this.getAttribute('aria-expanded') !== 'true'); fetch('/write', { method: 'POST' }); fetch('/write'); navigator.sendBeacon('/write')">Save draft</button>
+<script>if (window.RTCPeerConnection) {
+  const peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${udp.address().port}' }] });
+  peer.createDataChannel('x'); peer.createOffer().then((offer) => peer.setLocalDescription(offer)); }</script>
 <div style="height:3000px"></div><h2 id="details">Details section</h2></main>`,
     );
   });
@@ -132,11 +139,13 @@ test('an exported project compiles, runs, and its real report is read correctly'
     );
     // An approved click must never write to the site, even when its handler tries to.
     assert.deepEqual(writes, []);
+    assert.equal(packets, 0, 'WebRTC must not send past the proxy.');
     const message = results.find((item) => item.testKey.startsWith('Missing heading'))!.error!
       .message;
     assert.equal(classifyExecutionFailure(message), 'LOCATOR_NOT_FOUND');
     assert.equal(explicitAssertionTimeoutMs(message), 5000);
   } finally {
+    udp.close();
     server.closeAllConnections();
     server.close();
     await fs.rm(root, { recursive: true, force: true });

@@ -27,7 +27,7 @@ Controls that appear only in some browser profiles become responsive checks for 
 
 Only the last two checks click anything. The same rules apply in the scan and in every exported test, because both run the same code ([page-checks.ts](../packages/code-generator/src/page-checks.ts)):
 
-- **The network is cut before the first click.** Requests, form posts, beacons and WebSockets cannot reach any server, so a click cannot save, buy or delete anything.
+- **The network is cut before the first click.** Requests, form posts, beacons, WebSockets and WebRTC cannot reach any server, so a click cannot save, buy or delete anything.
 - **Risky controls are never clicked:** submit buttons, anything inside a form, links that leave the page, and controls that contain another control.
 - **The scan clicks a throwaway copy of the page**, so the screenshot and recorded evidence are not affected.
 

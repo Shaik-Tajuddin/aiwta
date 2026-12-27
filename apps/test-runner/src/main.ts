@@ -13,7 +13,7 @@ import { collectResults } from './collect-results';
 const queueName = 'test-execution';
 const jobTimeoutMs = Number(process.env.BROWSER_JOB_TIMEOUT_MS || 180000);
 // The engine can create 40 scenarios for three browser profiles, which takes minutes.
-const testTimeoutMs = 2 * jobTimeoutMs;
+const testTimeoutMs = 3 * jobTimeoutMs;
 const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 function redisConnection() {
@@ -190,7 +190,7 @@ async function failRun(runId: string, message: string) {
 /** Closes runs whose worker died or whose job was lost, because their project could never be run again. */
 async function closeAbandonedRuns(queue: Queue) {
   // No live run lasts this long, so this is safe with several workers.
-  const cutoff = new Date(Date.now() - 3 * jobTimeoutMs - 120000);
+  const cutoff = new Date(Date.now() - 4 * jobTimeoutMs - 120000);
   const stale = await prisma.testRun.findMany({
     where: { status: 'RUNNING', startedAt: { lt: cutoff } },
     select: { id: true },

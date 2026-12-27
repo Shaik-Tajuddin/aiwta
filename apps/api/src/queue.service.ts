@@ -26,42 +26,45 @@ export class QueueService implements OnModuleDestroy {
   });
 
   // BullMQ waits for Redis indefinitely, which would leave the request hanging.
-  private async add(queue: Queue, name: string, data: object, options: JobsOptions): Promise<void> {
+  private async withTimeout<T>(work: Promise<T>): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => reject(new Error('Redis did not respond.')), 5000);
     });
     try {
-      await Promise.race([queue.add(name, data, options), timeout]);
+      return await Promise.race([work, timeout]);
     } finally {
       clearTimeout(timer);
     }
   }
 
   async enqueueScan(scanId: string): Promise<void> {
-    await this.add(this.browserQueue, 'inspect-and-scenarios', { scanId }, {
-      jobId: `scan-${scanId}`,
-      attempts: 2,
-      backoff: { type: 'exponential', delay: 1500 },
-      removeOnComplete: 100,
-      removeOnFail: 200,
-    } satisfies JobsOptions);
+    await this.withTimeout(
+      this.browserQueue.add('inspect-and-scenarios', { scanId }, {
+        jobId: `scan-${scanId}`,
+        attempts: 2,
+        backoff: { type: 'exponential', delay: 1500 },
+        removeOnComplete: 100,
+        removeOnFail: 200,
+      } satisfies JobsOptions),
+    );
   }
 
   async enqueueTestRun(runId: string): Promise<void> {
-    await this.add(this.testQueue, 'execute-project', { runId }, {
-      jobId: `run-${runId}`,
-      attempts: 1,
-      removeOnComplete: 100,
-      removeOnFail: 200,
-    } satisfies JobsOptions);
+    await this.withTimeout(
+      this.testQueue.add('execute-project', { runId }, {
+        jobId: `run-${runId}`,
+        attempts: 1,
+        removeOnComplete: 100,
+        removeOnFail: 200,
+      } satisfies JobsOptions),
+    );
   }
 
   async health(): Promise<{ browserQueue: string; testQueue: string }> {
-    const [browser, tests] = await Promise.all([
-      this.browserQueue.getJobCounts(),
-      this.testQueue.getJobCounts(),
-    ]);
+    const [browser, tests] = await this.withTimeout(
+      Promise.all([this.browserQueue.getJobCounts(), this.testQueue.getJobCounts()]),
+    );
     return {
       browserQueue: `ok (${browser.waiting ?? 0} queued)`,
       testQueue: `ok (${tests.waiting ?? 0} queued)`,
@@ -70,7 +73,7 @@ export class QueueService implements OnModuleDestroy {
 
   /** Returns false when a worker is running the job: it is locked, and stops when it sees CANCELLED. */
   async removeScan(scanId: string): Promise<boolean> {
-    const job = await this.browserQueue.getJob(`scan-${scanId}`);
+    const job = await this.withTimeout(this.browserQueue.getJob(`scan-${scanId}`));
     if (!job) return true;
     return job.remove().then(
       () => true,

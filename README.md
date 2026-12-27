@@ -129,7 +129,7 @@ A clean-room ZIP run, report download, and repair rerun are separate acceptance 
 1. Submit a URL, optional acceptance criteria, selected browser profiles, and the authorization confirmation.
 2. The isolated browser worker captures title, visible headings/controls, screenshots, console errors, viewport dimensions, and a basic overflow heuristic. Each viewport gets a fresh context.
 3. The configured provider creates a small set of conservative structured scenarios from redacted observations. The server validates schema and evidence references; unsupported assertions are dropped or marked for review.
-4. Review each scenario. Approve only checks you want in the generated project.
+4. Review each scenario: its result, link destination and browser profiles. Approve the checks you want, or approve every scenario marked ready at once and undo the ones you do not want. Scenarios without full evidence cannot be approved.
 5. Generate the project ZIP. The generator uses a versioned deterministic template; the model does not emit executable source code.
 6. Optionally run the reviewed tests in the isolated test-runner container. Results are stored per browser project and run; download the execution-report ZIP for the HTML/JSON report, logs, screenshots, and traces.
 7. If tests fail, request a failure diagnosis. Only an evidence-linked assertion timeout increase (5-second steps, capped at 15 seconds and two attempts) can be proposed automatically. You must approve it; the original project remains unchanged and the rerun is scoped to the affected scenario and browser profile. Other failures remain `needs_review`. The default budget is two attempts; set `MAX_REPAIR_ATTEMPTS=0` in `.env` to disable proposals.
@@ -148,6 +148,7 @@ corepack pnpm workers:down
 corepack pnpm docker:logs
 corepack pnpm typecheck
 corepack pnpm test                    # First run: pnpm --filter @aiwta/browser-worker exec playwright install chromium webkit
+                                      # API tests need TEST_DATABASE_URL: a migrated database they may write to
 corepack pnpm build
 corepack pnpm infra:down              # Stop services; keeps database volumes
 ```
@@ -188,7 +189,7 @@ Only sanitized page observations and your optional requirements are sent to the 
 
 - The user must affirm ownership/authorization. Forms are never submitted. The scan and the exported tests may open menus and FAQ entries and follow in-page links, but only after the page is cut off from the network.
 - The dashboard, API, PostgreSQL and Redis bind to loopback by default. There are no user accounts; an optional shared password (`APP_PASSWORD`) protects the containerised app.
-- All HTTP(S) and WebSocket traffic from the browser goes through an in-process proxy that validates every destination, including redirects, and connects only to the address it validated. WebRTC is not covered, and there is no network-level egress firewall; never expose this local worker to untrusted users.
+- All HTTP(S) and WebSocket traffic from the browser goes through an in-process proxy that validates every destination, including redirects, and connects only to the address it validated. WebRTC is removed from the pages because it would bypass that proxy. There is no network-level egress firewall; never expose this local worker to untrusted users.
 - Docker Compose is for local development, not a production network firewall. No cloud hosting is included.
 - API and browser logs redact common sensitive patterns, but screenshots can still contain sensitive content. Use staging data and delete `.local/` when finished.
 - Test code is created from validated, approved scenario data and executed in a separate container; package install scripts are disabled. Bounded repair only adjusts the Playwright assertion wait and never changes the expected value; each patch is reviewed and versioned. Do not manually add arbitrary code/dependencies to `.local/projects` and run them through the worker.

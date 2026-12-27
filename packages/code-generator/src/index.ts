@@ -5,7 +5,7 @@ import archiver from 'archiver';
 import { TestScenarioSchema, type TestScenario } from '@aiwta/contracts';
 import { localRoot, projectPath, resolveInside } from '@aiwta/storage';
 
-export const GENERATOR_VERSION = '0.3.0';
+export const GENERATOR_VERSION = '0.4.0';
 
 /** Compiled modules copied into the project, so it enforces the same network policy and runs the same checks as the scan. */
 function sharedModule(name: string, compiled: string): Record<string, string> {
@@ -112,6 +112,7 @@ for (const scenario of scenarios as Scenario[]) {
 function generatedFixtures(): string {
   return `import { test as base, expect } from '@playwright/test';
 import { startEgressProxy, type EgressProxy } from './network-policy';
+import { blockWebRtc } from './page-checks';
 
 // Every browser connection, including redirects, goes through a proxy that refuses private addresses.
 export const test = base.extend<{}, { egressProxy: EgressProxy }>({
@@ -122,7 +123,11 @@ export const test = base.extend<{}, { egressProxy: EgressProxy }>({
   }, { scope: 'worker' }],
   launchOptions: [async ({ launchOptions, egressProxy }, use) => {
     await use({ ...launchOptions, proxy: { server: egressProxy.url } });
-  }, { scope: 'worker' }]
+  }, { scope: 'worker' }],
+  context: async ({ context }, use) => {
+    await blockWebRtc(context);
+    await use(context);
+  }
 });
 export { expect };
 `;

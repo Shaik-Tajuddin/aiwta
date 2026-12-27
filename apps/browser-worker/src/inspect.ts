@@ -16,6 +16,7 @@ import {
   type ViewportProjectId,
 } from '@aiwta/contracts';
 import {
+  blockWebRtc,
   byRole,
   cutNetwork,
   formControl,
@@ -321,6 +322,7 @@ export async function inspectViewport(
       proxy: { server: proxy.url },
     });
     context = await browser.newContext({ ...config.context, serviceWorkers: 'block' });
+    await blockWebRtc(context);
     const page = await context.newPage();
     let mainHost = new URL(requestedUrl).host;
     page.on('request', (request) => {
@@ -379,6 +381,7 @@ export async function inspectViewport(
       consoleIssues,
       probe: async (candidates) => {
         const copy = await browser!.newContext({ ...config.context, serviceWorkers: 'block' });
+        await blockWebRtc(copy);
         const copyPage = await copy.newPage();
         const response = await copyPage
           .goto(requestedUrl, { waitUntil: 'domcontentloaded', timeout: 35000 })

@@ -20,6 +20,8 @@
 - HTTP/HTTPS-only target validation; URL credentials and sensitive query keys are rejected.
 - DNS A/AAAA validation blocks loopback, private, link-local, reserved, and non-routable addresses.
 - The browser reaches the network only through an in-process proxy. It validates every destination, including redirects and subresources, and connects to the validated address, which closes the DNS-rebinding gap for proxied traffic. The built-in fixture is allowed by one exact host/port.
+- WebRTC could send past the proxy, so pages in the scan and in exported tests do not get it.
+- An API bound to loopback answers only to loopback host names, so a website cannot read it by pointing its own name at this machine.
 - Writes from any origin other than `APP_URL` are refused. Without `APP_PASSWORD`, the dashboard answers only on loopback host names; with it, every page and API call needs the password.
 - User must confirm authorization before creating a scan.
 - No form submissions, payment/deletion flows, or arbitrary actions are generated or executed. The only clicks are on menus, FAQ entries and in-page links. Before each one, the egress proxy closes every connection, so a click cannot change anything on a server. Submit buttons, form controls and links that leave the page are never clicked.
@@ -34,7 +36,7 @@
 
 ## Residual risks / not production-grade
 
-- The proxy does not cover WebRTC, and code that escapes the browser would bypass it. Compose alone is not an egress firewall; network-level egress control is required before exposing this to other users.
+- Code that escapes the browser would bypass it. Compose alone is not an egress firewall; network-level egress control is required before exposing this to other users.
 - `APP_PASSWORD` is one shared secret with no rate limiting, accounts or audit trail, and it needs TLS in front.
 - A malicious public page can consume resources or attempt browser exploits. Keep worker concurrency/timeouts bounded and update Playwright promptly.
 - Redaction is heuristic; arbitrary PII or secrets in page text/screenshots can be missed. Use non-production test data and review provider data handling before enabling real AI.

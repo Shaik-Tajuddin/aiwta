@@ -1,4 +1,5 @@
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
+import { resolveProvider } from '@aiwta/ai-provider';
 import { prisma } from '@aiwta/database';
 import { QueueService } from './queue.service';
 
@@ -11,7 +12,13 @@ export class HealthController {
     try {
       await prisma.$queryRaw`SELECT 1`;
       const queue = await this.queues.health();
-      return { status: 'ok', database: 'ok', ...queue, timestamp: new Date().toISOString() };
+      return {
+        status: 'ok',
+        database: 'ok',
+        ...queue,
+        scenarioProvider: resolveProvider(),
+        timestamp: new Date().toISOString(),
+      };
     } catch {
       throw new ServiceUnavailableException({
         code: 'DEPENDENCY_UNAVAILABLE',

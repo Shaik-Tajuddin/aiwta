@@ -54,6 +54,18 @@ async function bootstrap() {
   app.setGlobalPrefix('api/v1');
   const appOrigin = new URL(process.env.APP_URL || 'http://localhost:3000').origin;
   const allowedOrigins = [appOrigin, appOrigin.replace('//localhost', '//127.0.0.1')];
+  const host = process.env.API_HOST || '127.0.0.1';
+  const loopback = ['localhost', '127.0.0.1', '[::1]', '::1'];
+  // A website can point its own name at 127.0.0.1 and then read answers as "same origin".
+  app.use((request: Request, response: Response, next: NextFunction) => {
+    if (!loopback.includes(host) || loopback.includes(request.hostname)) {
+      next();
+      return;
+    }
+    response.status(403).json({
+      error: { code: 'HOST_NOT_ALLOWED', message: 'This API answers only on this machine.' },
+    });
+  });
   // Other websites can send body-less POSTs without a CORS preflight, so reject foreign origins on every write.
   app.use((request: Request, response: Response, next: NextFunction) => {
     const origin = request.header('origin');
@@ -90,7 +102,6 @@ async function bootstrap() {
     );
     process.exit(1);
   }
-  const host = process.env.API_HOST || '127.0.0.1';
   await app.listen(port, host);
   Logger.log(`API listening on http://${host}:${port}/api/v1`, 'Bootstrap');
 }
