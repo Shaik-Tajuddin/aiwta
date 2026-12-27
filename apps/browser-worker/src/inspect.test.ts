@@ -47,6 +47,12 @@ const rtcPage = (
     peer.createDataChannel('x');
     peer.createOffer().then((offer) => peer.setLocalDescription(offer));
   }</script>`;
+// Like many marketing sites: a section is only there while it is in view.
+const revealPage = `<!doctype html><meta name="viewport" content="width=device-width"><title>Reveal</title><style>body{margin:0}section{height:100vh}</style>
+  ${['rgb(200,0,0)', 'rgb(0,200,0)', 'rgb(0,0,200)'].map((color) => `<section><div style="height:100%;background:${color};visibility:hidden"></div></section>`).join('')}
+  <script>const seen = new IntersectionObserver((items) => items.forEach((item) => {
+    item.target.firstChild.style.visibility = item.intersectionRatio > 0.5 ? 'visible' : 'hidden';
+  }), { threshold: [0, 0.5, 1] }); document.querySelectorAll('section').forEach((s) => seen.observe(s));</script>`;
 let rtcPort = 0;
 let oneWayLoads = 0;
 let writes: string[] = [];
@@ -81,6 +87,14 @@ before(async () => {
         );
     else if (request.url === '/behaviors')
       response.writeHead(200, { 'content-type': 'text/html' }).end(behaviorPage);
+    else if (request.url === '/tall')
+      response
+        .writeHead(200, { 'content-type': 'text/html' })
+        .end(
+          '<!doctype html><meta name="viewport" content="width=device-width"><title>Tall</title><h1>Tall</h1><div style="height:12000px"></div>',
+        );
+    else if (request.url === '/reveal')
+      response.writeHead(200, { 'content-type': 'text/html' }).end(revealPage);
     else if (request.url === '/rtc')
       response.writeHead(200, { 'content-type': 'text/html' }).end(rtcPage(rtcPort));
     else if (request.url === '/one-way') {
@@ -192,6 +206,69 @@ for (const [id, engine] of [
         TargetPolicyError,
       );
       assert.equal(internalHits, 0);
+    },
+  );
+  test(
+    `${id}: the screenshot shows sections that appear only while in view`,
+    { skip: !installed && 'browser not installed' },
+    async () => {
+      const { screenshotArtifact } = await inspectViewport(
+        'scan-test',
+        `${origin}/reveal`,
+        id,
+        policy,
+      );
+      const file = path.join(root, 'artifacts', screenshotArtifact!.storageKey);
+      const browser = await chromium.launch();
+      try {
+        const sheet = await browser.newPage();
+        await sheet.setContent(
+          `<img src="data:image/png;base64,${(await fs.readFile(file)).toString('base64')}">`,
+        );
+        const colors = await sheet.evaluate(async () => {
+          const image = document.querySelector('img')!;
+          await image.decode();
+          const canvas = document.createElement('canvas');
+          canvas.width = image.naturalWidth;
+          canvas.height = image.naturalHeight;
+          const context = canvas.getContext('2d')!;
+          context.drawImage(image, 0, 0);
+          return [1, 3, 5].map((part) => {
+            const [red, green, blue] = context.getImageData(
+              50,
+              (canvas.height * part) / 6,
+              1,
+              1,
+            ).data;
+            return red! > 150 && green! < 80
+              ? 'red'
+              : green! > 150 && red! < 80
+                ? 'green'
+                : blue! > 150 && red! < 80
+                  ? 'blue'
+                  : 'empty';
+          });
+        });
+        assert.deepEqual(colors, ['red', 'green', 'blue']);
+        // As wide as the device, so phone pictures are not laid out like a desktop page.
+        const width = await sheet.evaluate(() => document.querySelector('img')!.naturalWidth);
+        assert.equal(width, id === 'mobile-webkit' ? 1170 : 1440);
+      } finally {
+        await browser.close();
+      }
+    },
+  );
+  test(
+    `${id}: a very tall page still gets a screenshot`,
+    { skip: !installed && 'browser not installed' },
+    async () => {
+      const { screenshotArtifact } = await inspectViewport(
+        'scan-test',
+        `${origin}/tall`,
+        id,
+        policy,
+      );
+      assert.ok(screenshotArtifact);
     },
   );
   test(

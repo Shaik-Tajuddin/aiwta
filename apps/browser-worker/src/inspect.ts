@@ -172,6 +172,75 @@ function safeHref(value: string, base: string): string | undefined {
   }
 }
 
+/** WebKit refuses pictures over 32767 pixels, which a phone page reaches at full sharpness. */
+const fullPicture = (page: Page) => {
+  const options = { fullPage: true, animations: 'disabled', timeout: 20000 } as const;
+  return page.screenshot(options).catch(() => page.screenshot({ ...options, scale: 'css' }));
+};
+
+/** For pages that fit the screen or scroll inside a container, which is opened up first. */
+async function captureUnscrolled(
+  page: Page,
+  viewport: { width: number; height: number },
+): Promise<Buffer | undefined> {
+  const pageSize = await page
+    .evaluate<FullPageMetrics>(prepareFullPageExpression)
+    .catch(() => viewport);
+  const height = Math.min(Math.max(pageSize.height, viewport.height, 1), MAX_CAPTURE_HEIGHT);
+  await page.setViewportSize({ width: viewport.width, height }).catch(() => undefined);
+  return fullPicture(page).catch(() => undefined);
+}
+
+const MAX_CAPTURE_HEIGHT = 16000;
+const CAPTURE_BUDGET_MS = 60000;
+
+/**
+ * Photographs the page one screen at a time and joins the pictures. Many sites show a section only
+ * while it is in view, so a single full-page picture of them is mostly empty. Fixed bars appear once
+ * per screen. Returns undefined when the document itself does not scroll; otherwise the page is gone.
+ */
+async function captureByScrolling(page: Page, screen: number): Promise<Buffer | undefined> {
+  const position = () =>
+    page.evaluate(() => ({ y: window.scrollY, height: document.documentElement.scrollHeight }));
+  const shots: Array<{ image: string; overlap: number }> = [];
+  const end = Date.now() + CAPTURE_BUDGET_MS;
+  let previous = -1;
+  let next = 0;
+  while (shots.length * screen < MAX_CAPTURE_HEIGHT && Date.now() < end) {
+    await page.evaluate((top) => window.scrollTo({ top, behavior: 'instant' }), next);
+    // Time for sections to fade in.
+    await page.waitForTimeout(500);
+    // Read the position back: a page may move the visitor, for example when its intro ends.
+    const { y, height } = await position();
+    if (y === previous) break;
+    const image = await page.screenshot({
+      type: 'jpeg',
+      quality: 85,
+      animations: 'disabled',
+      timeout: 20000,
+    });
+    shots.push({
+      image: image.toString('base64'),
+      overlap: y > previous && shots.length ? Math.max(0, previous + screen - y) : 0,
+    });
+    if (y + screen >= height - 1) break;
+    previous = y;
+    next = y + screen;
+  }
+  if (shots.length < 2) return undefined;
+  // Leave the site first: its animations can use all the processor time that joining needs.
+  await page.goto('about:blank');
+  await page.setContent(
+    `<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0">${shots
+      .map(
+        ({ image, overlap }) =>
+          `<div style="overflow:hidden"><img style="display:block;width:100%;margin-top:-${overlap}px" src="data:image/jpeg;base64,${image}"></div>`,
+      )
+      .join('')}`,
+  );
+  return fullPicture(page);
+}
+
 async function collectObservation(input: {
   page: Page;
   scanId: string;
@@ -233,15 +302,10 @@ async function collectObservation(input: {
     (image) => ({ kind: 'img', name: image.alt, limit: EVIDENCE_TEXT_LIMITS.name }),
   );
 
-  // Observe first: preparing the full-page screenshot changes the page's styles.
-  const pageSize = await page
-    .evaluate<FullPageMetrics>(prepareFullPageExpression)
-    .catch(() => input.viewport);
-  const height = Math.min(Math.max(pageSize.height, input.viewport.height, 1), 16000);
-  await page.setViewportSize({ width: input.viewport.width, height }).catch(() => undefined);
-  const screenshot = await page
-    .screenshot({ fullPage: true, animations: 'disabled', timeout: 20000 })
-    .catch(() => undefined);
+  // Observe first: taking the picture scrolls the page or changes its styles.
+  const screenshot =
+    (await captureByScrolling(page, input.viewport.height).catch(() => undefined)) ??
+    (await captureUnscrolled(page, input.viewport));
   const screenshotArtifact = screenshot
     ? await writeArtifact(scanId, `screenshot-${viewportProjectId}`, '.png', screenshot)
     : undefined;

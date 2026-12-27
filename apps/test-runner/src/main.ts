@@ -8,7 +8,7 @@ import { validateTargetUrl } from '@aiwta/security';
 import { zipProject } from '@aiwta/code-generator';
 import { artifactPath, writeArtifact, projectPath } from '@aiwta/storage';
 import { redactSensitiveText } from '@aiwta/contracts';
-import { collectResults } from './collect-results';
+import { collectResults, countUnfinished } from './collect-results';
 
 const queueName = 'test-execution';
 const jobTimeoutMs = Number(process.env.BROWSER_JOB_TIMEOUT_MS || 180000);
@@ -298,12 +298,10 @@ async function executeRun(runId: string) {
     );
     output += typecheck.output;
     if (typecheck.code !== 0) throw new Error('Generated TypeScript did not typecheck.');
-    const testArgs = ['test'];
-    if (run.testFilter) testArgs.push('--', '--grep', run.testFilter);
-    if (run.projectFilter) {
-      if (!run.testFilter) testArgs.push('--');
-      testArgs.push('--project', run.projectFilter);
-    }
+    // Playwright stops by itself first, so that the finished results are still reported.
+    const testArgs = ['test', '--', `--global-timeout=${testTimeoutMs - 45000}`];
+    if (run.testFilter) testArgs.push('--grep', run.testFilter);
+    if (run.projectFilter) testArgs.push('--project', run.projectFilter);
     const execution = await runCommand(npmCommand, testArgs, directory, env, testTimeoutMs);
     output += execution.output;
     const jsonPath = path.join(directory, 'reports', 'results.json');
@@ -314,6 +312,7 @@ async function executeRun(runId: string) {
     if (!json)
       throw new Error('The tests stopped before Playwright wrote a report. See runner.log.');
     const results = collectResults(json);
+    const notRun = countUnfinished(json);
     if (run.testFilter && results.length !== 1)
       throw new Error(
         `Bounded repair rerun expected exactly one test result, received ${results.length}.`,
@@ -324,8 +323,9 @@ async function executeRun(runId: string) {
     summary = {
       total: results.length,
       passed,
-      failed: failed || (execution.code === 0 ? 0 : 1),
+      failed: failed || (execution.code === 0 || notRun ? 0 : 1),
       skipped,
+      ...(notRun ? { notRun } : {}),
       flaky: 0,
     };
     await prisma.testResult.deleteMany({ where: { testRunId: runId } });
@@ -342,7 +342,11 @@ async function executeRun(runId: string) {
       });
     finalStatus = execution.code === 0 && failed === 0 ? 'COMPLETED' : 'COMPLETED_WITH_ISSUES';
     if (finalStatus !== 'COMPLETED')
-      failureMessage = `Execution finished with ${summary.failed} failed test result(s).`;
+      failureMessage =
+        `Execution finished with ${summary.failed} failed test result(s).` +
+        (notRun
+          ? ` ${notRun} more did not run, because the time limit of ${Math.round(testTimeoutMs / 60000)} minutes was reached. Approve fewer scenarios, or raise BROWSER_JOB_TIMEOUT_MS.`
+          : '');
   } catch (error) {
     failureMessage =
       error instanceof Error

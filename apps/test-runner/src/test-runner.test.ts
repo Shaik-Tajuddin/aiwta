@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { ScenarioStep, TestScenario } from '@aiwta/contracts';
 import { generateProject } from '@aiwta/code-generator';
 import { classifyExecutionFailure, explicitAssertionTimeoutMs } from '@aiwta/scenario-engine';
-import { collectResults } from './collect-results';
+import { collectResults, countUnfinished } from './collect-results';
 
 const scenario = (
   title: string,
@@ -40,11 +40,13 @@ test('an exported project compiles, runs, and its real report is read correctly'
   const root = await fs.mkdtemp(path.join(__dirname, '..', '.test-output-'));
   process.env.LOCAL_DATA_ROOT = root;
   const writes: string[] = [];
+  let loads = 0;
   let packets = 0;
   const udp = createSocket('udp4').on('message', () => (packets += 1));
   await new Promise<void>((resolve) => udp.bind(0, '127.0.0.1', resolve));
   const server = http.createServer((request, response) => {
     if (request.url === '/write') writes.push(request.method!);
+    if (request.url === '/') loads += 1;
     response.writeHead(200, { 'content-type': 'text/html' }).end(
       `<!doctype html><html lang="en"><title>Shop</title>
 <meta name="description" content="Gear for   hikers">
@@ -150,6 +152,12 @@ test('an exported project compiles, runs, and its real report is read correctly'
     );
     // An approved click must never write to the site, even when its handler tries to.
     assert.deepEqual(writes, []);
+    // Read-only checks share a page: one load for each of the two workers, for each click test,
+    // and for each failure, after which Playwright starts a new worker.
+    assert.ok(
+      loads <= 2 + 4 + results.filter((item) => item.outcome === 'failed').length,
+      `${loads} page loads`,
+    );
     assert.equal(packets, 0, 'WebRTC must not send past the proxy.');
     const message = results.find((item) => item.testKey.startsWith('Missing heading'))!.error!
       .message;
@@ -199,4 +207,23 @@ test('collectResults reads Playwright JSON specs nesting', () => {
   assert.equal(results[0]?.projectName, 'desktop-chromium');
   assert.match(results[0]?.testKey || '', /Heading/);
   assert.equal(results[1]?.outcome, 'passed');
+});
+
+test('tests cut off by the time limit are counted, not reported as failures', () => {
+  const report = {
+    suites: [
+      {
+        specs: [
+          { title: 'done', tests: [{ projectName: 'a', results: [{ status: 'passed' }] }] },
+          { title: 'cut off', tests: [{ projectName: 'a', results: [{ status: 'interrupted' }] }] },
+          { title: 'never started', tests: [{ projectName: 'a', results: [] }] },
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(
+    collectResults(report).map((item) => item.testKey),
+    ['done'],
+  );
+  assert.equal(countUnfinished(report), 2);
 });

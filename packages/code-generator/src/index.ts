@@ -5,7 +5,7 @@ import archiver from 'archiver';
 import { TestScenarioSchema, type TestScenario } from '@aiwta/contracts';
 import { localRoot, projectPath, resolveInside } from '@aiwta/storage';
 
-export const GENERATOR_VERSION = '0.5.0';
+export const GENERATOR_VERSION = '0.6.0';
 
 /** Compiled modules copied into the project, so it enforces the same network policy and runs the same checks as the scan. */
 function sharedModule(name: string, compiled: string): Record<string, string> {
@@ -44,8 +44,8 @@ function scenarioSource(scenarios: TestScenario[]): string {
 
 function generatedSpec(): string {
   return `import type { Locator, Page } from '@playwright/test';
-import { test, expect } from './fixtures';
-import { byRole, cutNetwork, formControl, isScriptError, pattern, scrollsToAnchor, settle, textMatcher, toggles, visible, type Role } from './page-checks';
+import { test, expect, open } from './fixtures';
+import { byRole, cutNetwork, formControl, pattern, scrollsToAnchor, textMatcher, toggles, visible, type Role } from './page-checks';
 import scenarios from './scenarios.json';
 
 type Step = { kind: string; expected: string; value?: string; minCount?: number; evidenceId: string; elementId?: string; viewportProjectIds: string[] };
@@ -64,10 +64,7 @@ const checks: Record<string, (page: Page, step: Step, proxy: { pause: () => void
   button_visible: (page, step) => showsEnough(byRole(page, 'button', step.expected), step),
   link_visible: (page, step) => showsEnough(byRole(page, 'link', step.expected), step),
   form_control_visible: (page, step) => showsEnough(formControl(page, step.expected), step),
-  no_script_errors: async (page, step, proxy, scriptErrors) => {
-    await settle(page);
-    expect(scriptErrors, 'The page threw an uncaught script error.').toEqual([]);
-  },
+  no_script_errors: async (page, step, proxy, scriptErrors) => expect(scriptErrors, 'The page threw an uncaught script error.').toEqual([]),
   // An unlabelled landmark is stored with its role as the expected text.
   landmark_visible: (page, step) => shows(visible(byRole(page, step.value as Role, step.expected === step.value ? undefined : step.expected))),
   image_visible: (page, step) => shows(visible(byRole(page, 'img', step.expected))),
@@ -87,45 +84,61 @@ const checks: Record<string, (page: Page, step: Step, proxy: { pause: () => void
   page_language: (page, step) => expect(page.locator('html')).toHaveAttribute('lang', step.expected),
   meta_description: (page, step) => expect.poll(async () => squash(await page.locator('meta[name="description"]').first().getAttribute('content'))).toMatch(pattern(step.expected)),
   disclosure_toggles: async (page, step, proxy) => {
-    await settle(page);
     await cutNetwork(page, proxy);
     expect(await toggles(page, step.expected, CLICK_MS), 'The control should open and close again.').toBe(true);
   },
   anchor_scrolls: async (page, step, proxy) => {
-    await settle(page);
     await cutNetwork(page, proxy);
     expect(await scrollsToAnchor(page, step.expected, step.value!, CLICK_MS), 'The link should scroll to its section.').toBe(true);
   },
 };
 
+const CLICKS = ['disclosure_toggles', 'anchor_scrolls'];
+
 for (const scenario of scenarios as Scenario[]) {
-  test(\`\${scenario.title} [\${scenario.id}]\`, async ({ page, egressProxy }, testInfo) => {
-    if (!scenario.viewportProjectIds.includes(testInfo.project.name)) test.skip(true, 'Scenario is not scoped to this browser project.');
-    // An earlier test in this worker may have cut the network before clicking.
-    egressProxy.resume();
-    const baseUrl = process.env.BASE_URL;
-    if (!baseUrl) throw new Error('Set BASE_URL to the authorized page you want to test.');
-    const scriptErrors: string[] = [];
-    page.on('pageerror', (error) => { if (isScriptError(error.message)) scriptErrors.push(error.message); });
-    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+  const title = \`\${scenario.title} [\${scenario.id}]\`;
+  const run = async (page: Page, proxy: { pause: () => void }, scriptErrors: string[]) => {
     for (const step of scenario.steps) {
-      if (!step.viewportProjectIds.includes(testInfo.project.name)) continue;
+      if (!step.viewportProjectIds.includes(test.info().project.name)) continue;
       const check = checks[step.kind];
       if (!check) throw new Error(\`Unsupported step kind: \${step.kind}\`);
-      await check(page, step, egressProxy, scriptErrors);
+      await check(page, step, proxy, scriptErrors);
     }
-  });
+  };
+  const skipOthers = () => test.skip(!scenario.viewportProjectIds.includes(test.info().project.name), 'Scenario is not scoped to this browser project.');
+  if (scenario.steps.some((step) => CLICKS.includes(step.kind)))
+    // A click changes the page and cuts its network, so it gets a page and a proxy of its own.
+    test(title, async ({ page, clickProxy }) => {
+      skipOthers();
+      await run(page, clickProxy, await open(page));
+    });
+  else
+    test(title, async ({ loaded, egressProxy }) => {
+      skipOthers();
+      await run(loaded.page, egressProxy, loaded.scriptErrors);
+    });
 }
 `;
 }
 
 function generatedFixtures(): string {
-  return `import { test as base, expect } from '@playwright/test';
+  return `import { test as base, expect, type Page } from '@playwright/test';
 import { startEgressProxy, type EgressProxy } from './network-policy';
-import { blockWebRtc } from './page-checks';
+import { blockWebRtc, isScriptError, settle } from './page-checks';
+
+/** Opens the page, waits for it to settle and returns the script errors seen until then. */
+export async function open(page: Page): Promise<string[]> {
+  const baseUrl = process.env.BASE_URL;
+  if (!baseUrl) throw new Error('Set BASE_URL to the authorized page you want to test.');
+  const scriptErrors: string[] = [];
+  page.on('pageerror', (error) => { if (isScriptError(error.message)) scriptErrors.push(error.message); });
+  await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await settle(page);
+  return [...scriptErrors];
+}
 
 // Every browser connection, including redirects, goes through a proxy that refuses private addresses.
-export const test = base.extend<{}, { egressProxy: EgressProxy }>({
+export const test = base.extend<{ clickProxy: EgressProxy }, { egressProxy: EgressProxy; loaded: { page: Page; scriptErrors: string[] } }>({
   egressProxy: [async ({}, use) => {
     const proxy = await startEgressProxy();
     await use(proxy);
@@ -134,6 +147,21 @@ export const test = base.extend<{}, { egressProxy: EgressProxy }>({
   launchOptions: [async ({ launchOptions, egressProxy }, use) => {
     await use({ ...launchOptions, proxy: { server: egressProxy.url } });
   }, { scope: 'worker' }],
+  // Checks that only read share one loaded page, because heavy pages take many seconds to load.
+  loaded: [async ({ browser }, use, workerInfo) => {
+    const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = workerInfo.project.use;
+    const context = await browser.newContext({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, serviceWorkers: 'block' });
+    await blockWebRtc(context);
+    const page = await context.newPage();
+    await use({ page, scriptErrors: await open(page) });
+    await context.close();
+  }, { scope: 'worker', timeout: 90000 }],
+  clickProxy: async ({}, use) => {
+    const proxy = await startEgressProxy();
+    await use(proxy);
+    await proxy.close();
+  },
+  proxy: async ({ clickProxy }, use) => use({ server: clickProxy.url }),
   context: async ({ context }, use) => {
     await blockWebRtc(context);
     await use(context);
@@ -154,7 +182,8 @@ export default defineConfig({
   retries: 0,
   reporter: [['list'], ['json', { outputFile: 'reports/results.json' }], ['html', { outputFolder: 'reports/html', open: 'never' }]],
   outputDir: 'test-results',
-  timeout: 30000,
+  // Click tests load the page themselves, which takes a while on heavy pages.
+  timeout: 120000,
   expect: { timeout: 5000 },
   use: { actionTimeout: 10000, navigationTimeout: 30000, serviceWorkers: 'block', screenshot: 'only-on-failure', trace: 'retain-on-failure', video: 'retain-on-failure' },
   projects: [

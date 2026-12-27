@@ -32,6 +32,14 @@ Controls that appear only in some browser profiles become responsive checks for 
 - **Open means shown.** If a menu button names its panel with `aria-controls`, the panel must be visible after the click.
 - **No duplicates.** A link whose destination or jump is tested gets no separate visibility test.
 
+## Screenshots
+
+The scan photographs the page one screen at a time while scrolling, and joins the pictures, because many sites show a section only while it is in view. Fixed headers and cookie bars therefore appear once per screen.
+
+## Speed
+
+Checks that only read the page share one page load per browser, so a slow page is loaded a few times and not once per test. Click tests load the page for themselves. When a run reaches its time limit, the finished results are kept and the rest is counted as not run.
+
 ## Safety of clicks
 
 Only the menu, FAQ and in-page link checks click anything. The same rules apply in the scan and in every exported test, because both run the same code ([page-checks.ts](../packages/code-generator/src/page-checks.ts)):

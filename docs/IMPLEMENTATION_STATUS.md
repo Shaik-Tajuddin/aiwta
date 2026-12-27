@@ -28,6 +28,7 @@ Updated: 2026-12-27
 - All images build, and the checked-in migration applies to a clean PostgreSQL 18 database.
 - Golden fixture through the running app with the built-in engine, no AI, and all three profiles: 27 scenarios; 71 tests passed, 10 skipped because the check does not apply to that profile, 0 failed. An earlier run, before the last changes, had one WebKit click timeout while the machine was also compiling; the rerun passed. The screenshot, project ZIP and report downloads work.
 - Repair on a page with a delayed heading: failure, diagnosis, approval and a scoped rerun that ended as `VERIFIED`.
+- A real, animation-heavy marketing site with all three profiles: complete screenshots, and 106 tests passed, 14 skipped, 0 failed in about 2 minutes.
 - API tests against a real PostgreSQL database: ordering, bulk approval, simultaneous exports and reviews, deleting during a run, and Redis outage.
 - Failure cases: HTTP 503 page, deleting a scan while it is inspected, redirect to an internal address, cancelling a running scan, Redis outage, and abandoned runs.
 

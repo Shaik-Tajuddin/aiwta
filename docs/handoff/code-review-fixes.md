@@ -46,7 +46,7 @@ Things to know:
 - **The Playwright version is written in several places**, including `playwright-worker.Dockerfile`, the package manifests and the project template. Change them together.
 - **The repair feature edits `expect: { timeout: N }` by pattern** and reads the scenario ID from the test title. Keep both.
 - **Next.js fixes the API address at build time** (`API_INTERNAL_URL` build argument).
-- **Projects generated before template 0.5.0** should be generated again: older ones fail when a number on the page changes, and those before 0.4.0 let WebRTC past the network cut.
+- **Projects generated before template 0.6.0** should be generated again: they load the page once per test, which is too slow for heavy sites. Also, older ones fail when a number on the page changes, and those before 0.4.0 let WebRTC past the network cut.
 - **API tests are skipped without `TEST_DATABASE_URL`.** Point it at a migrated database they may write to, never at the one in `.env`.
 - **The local `.env`** (ignored by Git) uses ports 55432, 56379 and 3100, because the `aem-eds-ai` project uses the usual ones.
 
