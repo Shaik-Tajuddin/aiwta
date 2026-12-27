@@ -5,18 +5,18 @@ Status: initial pass (no mass deletion yet)
 
 ## Verified unused / redundant
 
-| Item | Evidence | Action |
-| ---- | -------- | ------ |
-| Direct `zod` on ai-provider / scenario-engine | No `import from 'zod'` outside contracts | **Removed** |
-| Worker `*.test.ts` emitted into `dist/` | `tsc` include was `src/**/*.ts` | **Excluded** from app tsconfigs |
+| Item                                          | Evidence                                 | Action                          |
+| --------------------------------------------- | ---------------------------------------- | ------------------------------- |
+| Direct `zod` on ai-provider / scenario-engine | No `import from 'zod'` outside contracts | **Removed**                     |
+| Worker `*.test.ts` emitted into `dist/`       | `tsc` include was `src/**/*.ts`          | **Excluded** from app tsconfigs |
 
 ## Candidates (not deleted yet)
 
-| Item | Why caution |
-| ---- | ----------- |
-| Monolithic `apps/web/app/workspace/page.tsx` | Live product UI; split carefully with behavior tests |
-| Large `globals.css` | Visual regression risk; trim unused rules after usage audit |
-| Nest schematics CLI deps | Needed for `nest build` / local API DX |
+| Item                                         | Why caution                                                 |
+| -------------------------------------------- | ----------------------------------------------------------- |
+| Monolithic `apps/web/app/workspace/page.tsx` | Live product UI; split carefully with behavior tests        |
+| Large `globals.css`                          | Visual regression risk; trim unused rules after usage audit |
+| Nest schematics CLI deps                     | Needed for `nest build` / local API DX                      |
 
 ## Dynamic / config references checked
 

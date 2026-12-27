@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeToggle } from '../components/theme-toggle';
 
 type ScanListItem = {
@@ -24,6 +24,8 @@ type Scenario = {
   steps: Array<{
     kind: string;
     expected: string;
+    value?: string;
+    minCount?: number;
     evidenceId: string;
     viewportProjectIds: string[];
   }>;
@@ -32,6 +34,7 @@ type Scenario = {
   evidenceClass: string;
   confidence: number;
   reviewStatus: string;
+  executable: boolean;
   risk: string;
 };
 type Observation = {
@@ -118,8 +121,6 @@ type ScanDetail = {
   }>;
 };
 
-type ApiResponse<T> = T;
-
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
     ...init,
@@ -131,9 +132,19 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     message?: string;
   };
   if (!response.ok)
-    throw new Error(body.error?.message || body.message || `Request failed (${response.status}).`);
-  return body as ApiResponse<T>;
+    throw Object.assign(
+      new Error(body.error?.message || body.message || `Request failed (${response.status}).`),
+      { status: response.status },
+    );
+  return body as T;
 }
+
+const PIPELINE = ['QUEUED', 'INSPECTING', 'GENERATING_SCENARIOS', 'SCENARIOS_READY'];
+// The API cancels scans only; a test run always finishes.
+const CANCELLABLE = PIPELINE.slice(0, 3);
+const isUnfinished = (status: string) => ['QUEUED', 'RUNNING'].includes(status);
+const POLL_MS = 2500;
+const SCAN_PAGE = 30;
 
 function stageLabel(value: string) {
   return value
@@ -167,12 +178,10 @@ function timeAgo(value: string) {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-type IconProps = { className?: string; title?: string };
-
-function Icon({ className, title, children }: IconProps & { children: React.ReactNode }) {
+function Icon({ children }: { children: React.ReactNode }) {
   return (
     <svg
-      className={className ? `ui-icon ${className}` : 'ui-icon'}
+      className="ui-icon"
       width="16"
       height="16"
       viewBox="0 0 24 24"
@@ -181,126 +190,119 @@ function Icon({ className, title, children }: IconProps & { children: React.Reac
       strokeWidth="2"
       strokeLinecap="round"
       strokeLinejoin="round"
-      aria-hidden={title ? undefined : true}
-      role={title ? 'img' : undefined}
+      aria-hidden
     >
-      {title ? <title>{title}</title> : null}
       {children}
     </svg>
   );
 }
 
 const Icons = {
-  overview: (p?: IconProps) => (
-    <Icon {...p}>
+  overview: () => (
+    <Icon>
       <rect x="3" y="3" width="7" height="7" rx="1" />
       <rect x="14" y="3" width="7" height="7" rx="1" />
       <rect x="3" y="14" width="7" height="7" rx="1" />
       <rect x="14" y="14" width="7" height="7" rx="1" />
     </Icon>
   ),
-  plus: (p?: IconProps) => (
-    <Icon {...p}>
+  plus: () => (
+    <Icon>
       <path d="M12 5v14M5 12h14" />
     </Icon>
   ),
-  menu: (p?: IconProps) => (
-    <Icon {...p}>
+  menu: () => (
+    <Icon>
       <path d="M4 7h16M4 12h16M4 17h16" />
     </Icon>
   ),
-  lock: (p?: IconProps) => (
-    <Icon {...p}>
+  lock: () => (
+    <Icon>
       <rect x="5" y="11" width="14" height="10" rx="2" />
       <path d="M8 11V8a4 4 0 0 1 8 0v3" />
     </Icon>
   ),
-  link: (p?: IconProps) => (
-    <Icon {...p}>
+  link: () => (
+    <Icon>
       <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.7 5.23" />
       <path d="M14 11a5 5 0 0 0-7.07 0L4.81 13.12a5 5 0 0 0 7.07 7.07L13.3 18.77" />
     </Icon>
   ),
-  external: (p?: IconProps) => (
-    <Icon {...p}>
+  external: () => (
+    <Icon>
       <path d="M14 5h5v5M19 5l-9 9" />
       <path d="M10 5H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4" />
     </Icon>
   ),
-  refresh: (p?: IconProps) => (
-    <Icon {...p}>
+  refresh: () => (
+    <Icon>
       <path d="M21 12a9 9 0 1 1-2.64-6.36" />
       <path d="M21 3v6h-6" />
     </Icon>
   ),
-  chevron: (p?: IconProps) => (
-    <Icon {...p}>
+  chevron: () => (
+    <Icon>
       <path d="M6 9l6 6 6-6" />
     </Icon>
   ),
-  pipeline: (p?: IconProps) => (
-    <Icon {...p}>
+  pipeline: () => (
+    <Icon>
       <circle cx="6" cy="6" r="2.5" />
       <circle cx="18" cy="12" r="2.5" />
       <circle cx="6" cy="18" r="2.5" />
       <path d="M8.5 7.5 15.5 11M8.5 16.5 15.5 13" />
     </Icon>
   ),
-  desktop: (p?: IconProps) => (
-    <Icon {...p}>
+  desktop: () => (
+    <Icon>
       <rect x="3" y="4" width="18" height="12" rx="2" />
       <path d="M8 20h8M12 16v4" />
     </Icon>
   ),
-  mobile: (p?: IconProps) => (
-    <Icon {...p}>
+  mobile: () => (
+    <Icon>
       <rect x="7" y="2" width="10" height="20" rx="2" />
       <path d="M11 18h2" />
     </Icon>
   ),
-  camera: (p?: IconProps) => (
-    <Icon {...p}>
+  camera: () => (
+    <Icon>
       <path d="M4 8h3l2-2h6l2 2h3v11H4z" />
       <circle cx="12" cy="13" r="3.5" />
     </Icon>
   ),
-  check: (p?: IconProps) => (
-    <Icon {...p}>
+  check: () => (
+    <Icon>
       <path d="M20 6 9 17l-5-5" />
     </Icon>
   ),
-  alert: (p?: IconProps) => (
-    <Icon {...p}>
+  alert: () => (
+    <Icon>
       <path d="M12 9v4M12 17h.01" />
       <path d="M10.3 4.3 2.8 17.5A2 2 0 0 0 4.5 20.5h15a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0z" />
     </Icon>
   ),
-  shield: (p?: IconProps) => (
-    <Icon {...p}>
+  shield: () => (
+    <Icon>
       <path d="M12 3 4 7v5c0 5 3.5 8.5 8 9 4.5-.5 8-4 8-9V7z" />
       <path d="m9 12 2 2 4-4" />
     </Icon>
   ),
-  activity: (p?: IconProps) => (
-    <Icon {...p}>
+  activity: () => (
+    <Icon>
       <path d="M3 12h4l3-7 4 14 3-7h4" />
     </Icon>
   ),
-  scenario: (p?: IconProps) => (
-    <Icon {...p}>
+  scenario: () => (
+    <Icon>
       <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
       <rect x="9" y="3" width="6" height="4" rx="1" />
       <path d="M9 12h6M9 16h4" />
     </Icon>
   ),
-  code: (p?: IconProps) => (
-    <Icon {...p}>
+  code: () => (
+    <Icon>
       <path d="m8 8-4 4 4 4M16 8l4 4-4 4" />
-    </Icon>
-  ),
-  spark: (p?: IconProps) => (
-    <Icon {...p}>
-      <path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18" />
     </Icon>
   ),
 };
@@ -324,47 +326,107 @@ export default function HomePage() {
     null,
   );
   const [apiReady, setApiReady] = useState(false);
+  const [provider, setProvider] = useState('');
+  const [listedAt, setListedAt] = useState<Date | null>(null);
+  const [listFailed, setListFailed] = useState(false);
+  const [scanLimit, setScanLimit] = useState(SCAN_PAGE);
+  const scanLimitRef = useRef(scanLimit);
+  scanLimitRef.current = scanLimit;
   const [navOpen, setNavOpen] = useState(false);
   const [view, setView] = useState<'overview' | 'new' | 'scan'>('overview');
   const [pipelineOpen, setPipelineOpen] = useState(true);
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedId;
+  const pollFastRef = useRef(true);
 
   const refresh = useCallback(async (explicitId?: string | null) => {
+    // Separate requests: without Redis the health check fails, but the scans can still be read.
+    // The banner reports failures; a notice would come back on every poll.
+    const [listed] = await Promise.all([
+      api<ScanListItem[]>(`/scans?limit=${scanLimitRef.current}`).then(
+        (list) => {
+          setScans(list);
+          setListedAt(new Date());
+          return true;
+        },
+        () => false,
+      ),
+      api<{ scenarioProvider: string }>('/health').then(
+        (health) => {
+          setApiReady(true);
+          setProvider(health.scenarioProvider);
+        },
+        () => setApiReady(false),
+      ),
+    ]);
+    setListFailed(!listed);
+    if (!listed) return;
+    const id = explicitId !== undefined ? explicitId : selectedIdRef.current;
+    if (!id) return;
+    selectedIdRef.current = id;
+    setSelectedId(id);
     try {
-      const [list, health] = await Promise.all([
-        api<ScanListItem[]>('/scans'),
-        api<{ status: string }>('/health'),
-      ]);
-      setScans(list);
-      setApiReady(health.status === 'ok');
-      const id = explicitId !== undefined ? explicitId : selectedIdRef.current;
-      if (id) {
-        selectedIdRef.current = id;
-        setSelectedId(id);
-        setDetail(await api<ScanDetail>(`/scans/${id}`));
-      }
+      const next = await api<ScanDetail>(`/scans/${id}`);
+      // Another scan may have been selected while this was loading.
+      if (selectedIdRef.current === id) setDetail(next);
     } catch (error) {
-      setApiReady(false);
-      if (error instanceof Error && error.message !== 'Failed to fetch')
-        setNotice({ kind: 'error', text: error.message });
+      if (selectedIdRef.current !== id) return;
+      if ([400, 404].includes((error as { status?: number }).status ?? 0)) showOverview();
+      setNotice({
+        kind: 'error',
+        text: error instanceof Error ? error.message : 'Could not load scan.',
+      });
     }
   }, []);
 
   useEffect(() => {
-    void refresh();
+    let ticks = 0;
+    let loading = false;
+    const poll = async () => {
+      if (loading || document.hidden) return;
+      loading = true;
+      await refresh();
+      loading = false;
+    };
+    // Come back to the same scan after a reload.
+    const saved = new URLSearchParams(window.location.search).get('scan');
+    if (saved) {
+      selectedIdRef.current = saved;
+      setSelectedId(saved);
+      setView('scan');
+    }
+    void poll();
+    // When nothing is running, only every sixth tick asks for changes made in another window.
     const timer = window.setInterval(() => {
-      void refresh();
-    }, 2500);
-    return () => window.clearInterval(timer);
+      ticks += 1;
+      if (pollFastRef.current || ticks % 6 === 0) void poll();
+    }, POLL_MS);
+    const onVisible = () => void poll();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [refresh]);
+
+  useEffect(() => {
+    if (selectedId) window.history.replaceState(null, '', `?scan=${selectedId}`);
+    // On the first render the address may still hold a scan to open.
+    else if (listedAt) window.history.replaceState(null, '', window.location.pathname);
+  }, [selectedId, listedAt]);
+
+  useEffect(() => {
+    if (scanLimit > SCAN_PAGE) void refresh();
+  }, [scanLimit, refresh]);
 
   const approvedCount =
     detail?.scenarios.filter((scenario) => scenario.reviewStatus === 'approved').length ?? 0;
+  const readyScenarioCount =
+    detail?.scenarios.filter((scenario) => scenario.reviewStatus === 'ready').length ?? 0;
   const currentProject = detail?.projects[0];
-  const latestRun = detail?.projects
-    .flatMap((project) => project.testRuns)
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+  const runs = (detail?.projects ?? [])
+    .flatMap(({ version, testRuns }) => testRuns.map((run) => ({ ...run, version })))
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const scanIsActive = detail
     ? ![
         'COMPLETED',
@@ -449,7 +511,8 @@ export default function HomePage() {
     setPipelineOpen(true);
     setNavOpen(false);
     try {
-      setDetail(await api<ScanDetail>(`/scans/${id}`));
+      const next = await api<ScanDetail>(`/scans/${id}`);
+      if (selectedIdRef.current === id) setDetail(next);
     } catch (error) {
       setNotice({
         kind: 'error',
@@ -514,6 +577,11 @@ export default function HomePage() {
       });
       await refresh(detail.id);
       setNotice({ kind: 'success', text: `Scenario marked ${reviewStatus.replace('_', ' ')}.` });
+      // The clicked button may be gone; keep a keyboard user on the same scenario.
+      window.setTimeout(() => {
+        if (document.activeElement === document.body)
+          document.getElementById(`review-${scenarioId}`)?.querySelector('button')?.focus();
+      });
     } catch (error) {
       setNotice({
         kind: 'error',
@@ -522,20 +590,46 @@ export default function HomePage() {
     }
   }
 
+  async function approveReady() {
+    if (!detail) return;
+    setBusy(true);
+    try {
+      const result = await api<{ approvedCount: number }>(
+        `/scans/${detail.id}/scenarios/approve-ready`,
+        { method: 'POST', body: '{}' },
+      );
+      await refresh(detail.id);
+      setNotice({
+        kind: 'success',
+        text: `${result.approvedCount} scenarios approved. Undo any you do not want before generating.`,
+      });
+    } catch (error) {
+      setNotice({
+        kind: 'error',
+        text: error instanceof Error ? error.message : 'Could not approve the scenarios.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function generateProject() {
     if (!detail) return;
     setBusy(true);
     try {
-      const result = await api<{ downloadUrl: string }>('/scans/' + detail.id + '/generate', {
-        method: 'POST',
-        body: '{}',
-      });
+      const result = await api<{ scenarioCount: number; skippedCount: number }>(
+        `/scans/${detail.id}/generate`,
+        { method: 'POST', body: '{}' },
+      );
       await refresh(detail.id);
       setNotice({
         kind: 'success',
-        text: 'Independent Playwright project generated. You can download it or run the reviewed tests in the isolated worker.',
+        text:
+          `Playwright project generated with ${result.scenarioCount} scenarios. You can download it or run the tests here.` +
+          (result.skippedCount
+            ? ` ${result.skippedCount} approved scenarios were left out because they no longer match the captured evidence.`
+            : ''),
       });
-      window.history.replaceState({}, '', window.location.pathname);
     } catch (error) {
       setNotice({
         kind: 'error',
@@ -631,9 +725,18 @@ export default function HomePage() {
   async function cancelScan() {
     if (!detail) return;
     try {
-      await api(`/scans/${detail.id}/cancel`, { method: 'POST', body: '{}' });
+      const result = await api<{ status: string }>(`/scans/${detail.id}/cancel`, {
+        method: 'POST',
+        body: '{}',
+      });
       await refresh(detail.id);
-      setNotice({ kind: 'info', text: 'Cancellation requested.' });
+      setNotice({
+        kind: 'info',
+        text:
+          result.status === 'CANCELLED'
+            ? 'Scan cancelled.'
+            : 'The scan had already finished, so nothing was cancelled.',
+      });
     } catch (error) {
       setNotice({
         kind: 'error',
@@ -655,7 +758,7 @@ export default function HomePage() {
       await api(`/scans/${scanId}`, { method: 'DELETE' });
       const wasSelected = selectedIdRef.current === scanId;
       if (wasSelected) showOverview();
-      const list = await api<ScanListItem[]>('/scans');
+      const list = await api<ScanListItem[]>(`/scans?limit=${scanLimitRef.current}`);
       setScans(list);
       setNotice({ kind: 'success', text: 'Scan deleted.' });
     } catch (error) {
@@ -674,11 +777,6 @@ export default function HomePage() {
     );
   }
 
-  const statusText = useMemo(
-    () => (detail ? stageLabel(detail.currentStage || detail.status) : 'Ready for a scan'),
-    [detail],
-  );
-
   const activeCount = scans.filter((scan) =>
     [
       'QUEUED',
@@ -688,12 +786,19 @@ export default function HomePage() {
       'EXECUTING_TESTS',
     ].includes(scan.status),
   ).length;
+  pollFastRef.current =
+    !apiReady ||
+    activeCount > 0 ||
+    Boolean(detail?.projects.some((item) => item.testRuns.some((run) => isUnfinished(run.status))));
   const failedCount = scans.filter((scan) => scan.status === 'FAILED').length;
   const readyCount = scans.filter((scan) =>
     ['SCENARIOS_READY', 'PROJECT_READY', 'COMPLETED', 'COMPLETED_WITH_ISSUES'].includes(
       scan.status,
     ),
   ).length;
+
+  const mayHaveMore = scans.length >= scanLimit;
+  const scanCount = !listedAt ? '–' : mayHaveMore ? `${scans.length}+` : scans.length;
 
   const crumb =
     view === 'scan' && detail
@@ -738,10 +843,10 @@ export default function HomePage() {
           New scan
         </button>
         <div className="nav-label recent-label">
-          RECENT SCANS <span>{scans.length}</span>
+          RECENT SCANS <span>{scanCount}</span>
         </div>
         <div className="scan-list">
-          {scans.length === 0 && (
+          {listedAt && scans.length === 0 && (
             <div className="empty-side">Your completed and active scans will show here.</div>
           )}
           {scans.map((scan) => (
@@ -776,6 +881,15 @@ export default function HomePage() {
               </button>
             </div>
           ))}
+          {mayHaveMore && (
+            <button
+              type="button"
+              className="side-link"
+              onClick={() => setScanLimit((limit) => limit + SCAN_PAGE)}
+            >
+              Show older scans
+            </button>
+          )}
         </div>
         <div className="sidebar-bottom">
           <div className={`connection-dot ${apiReady ? 'online' : ''}`} />
@@ -841,7 +955,7 @@ export default function HomePage() {
               <div className="hero-stat">
                 <div className="stat-orbit">{Icons.activity()}</div>
                 <div>
-                  <strong>{scans.length}</strong>
+                  <strong>{scanCount}</strong>
                   <span>local scans</span>
                 </div>
               </div>
@@ -862,34 +976,57 @@ export default function HomePage() {
             </nav>
           )}
 
-          {!apiReady && (
+          {(listFailed || (listedAt && !apiReady)) && (
             <div className="service-banner">
               <div className="banner-icon">{Icons.alert()}</div>
               <div>
-                <strong>Local services are not connected yet.</strong>
-                <p>
-                  Copy <code>.env.example</code> to <code>.env</code>, start PostgreSQL + Redis +
-                  the browser workers, then run the API. See the README for Windows PowerShell
-                  steps.
-                </p>
+                {!listFailed && listedAt ? (
+                  <>
+                    <strong>The job queue is not answering.</strong>
+                    <p>
+                      You can still read your scans, but new scans and test runs cannot start. Check
+                      that Redis is running.
+                    </p>
+                  </>
+                ) : listedAt ? (
+                  <>
+                    <strong>The connection to the API was lost.</strong>
+                    <p>This page shows data from {listedAt.toLocaleTimeString()}. Retrying.</p>
+                  </>
+                ) : (
+                  <>
+                    <strong>Local services are not connected yet.</strong>
+                    <p>
+                      Copy <code>.env.example</code> to <code>.env</code>, start PostgreSQL + Redis
+                      + the browser workers, then run the API. See the README for Windows PowerShell
+                      steps.
+                    </p>
+                  </>
+                )}
               </div>
             </div>
           )}
-          {notice && (
-            <div className={`notice ${notice.kind}`} role="status">
-              <span className="notice-icon">
-                {notice.kind === 'success'
-                  ? Icons.check()
-                  : notice.kind === 'error'
-                    ? Icons.alert()
-                    : Icons.activity()}
-              </span>
-              <p>{notice.text}</p>
-              <button aria-label="Dismiss notice" onClick={() => setNotice(null)}>
-                ×
-              </button>
-            </div>
-          )}
+          {/* Always present: screen readers announce changes only inside an existing live region. */}
+          <div className="notice-region" role="status">
+            <span className="visually-hidden">
+              {view === 'scan' && detail ? `Scan status: ${stageLabel(detail.status)}` : ''}
+            </span>
+            {notice && (
+              <div className={`notice ${notice.kind}`}>
+                <span className="notice-icon">
+                  {notice.kind === 'success'
+                    ? Icons.check()
+                    : notice.kind === 'error'
+                      ? Icons.alert()
+                      : Icons.activity()}
+                </span>
+                <p>{notice.text}</p>
+                <button aria-label="Dismiss notice" onClick={() => setNotice(null)}>
+                  ×
+                </button>
+              </div>
+            )}
+          </div>
 
           {view === 'overview' && (
             <section className="card dashboard-card">
@@ -904,7 +1041,7 @@ export default function HomePage() {
               </div>
               <div className="dashboard-stats">
                 <div className="stat-tile">
-                  <strong>{scans.length}</strong>
+                  <strong>{scanCount}</strong>
                   <span>Total</span>
                 </div>
                 <div className={`stat-tile ${activeCount ? 'tone-working' : ''}`}>
@@ -920,7 +1057,11 @@ export default function HomePage() {
                   <span>Failed</span>
                 </div>
               </div>
-              {scans.length === 0 ? (
+              {!listedAt ? (
+                <div className="dashboard-empty">
+                  <strong>{listFailed ? 'Could not load your scans' : 'Loading scans…'}</strong>
+                </div>
+              ) : scans.length === 0 ? (
                 <div className="dashboard-empty">
                   <strong>No scans yet</strong>
                   <p>Start an inspection from New scan when local services are connected.</p>
@@ -1010,6 +1151,12 @@ export default function HomePage() {
                         Scenario prompt
                         <span className="optional">Optional</span>
                       </legend>
+                      {provider === 'engine' && (
+                        <p className="field-hint" role="note">
+                          The built-in engine is active. It tests what the page shows and does not
+                          read these fields. Set an AI provider in <code>.env</code> to use them.
+                        </p>
+                      )}
                       <label className="field-label" htmlFor="requirements">
                         Your intent
                       </label>
@@ -1209,49 +1356,44 @@ export default function HomePage() {
                                     ? '34%'
                                     : detail.status === 'GENERATING_SCENARIOS'
                                       ? '72%'
-                                      : [
-                                            'SCENARIOS_READY',
-                                            'PROJECT_READY',
-                                            'COMPLETED',
-                                            'COMPLETED_WITH_ISSUES',
-                                          ].includes(detail.status)
-                                        ? '100%'
-                                        : '100%',
+                                      : '100%',
                             }}
                           />
                         </div>
                         <div className="pipeline-list">
-                          {['QUEUED', 'INSPECTING', 'GENERATING_SCENARIOS', 'SCENARIOS_READY'].map(
-                            (stage, index) => {
-                              const found = detail.stageEvents.some(
-                                (event) => event.stage === stage && event.status === 'COMPLETED',
-                              );
-                              const current = detail.currentStage === stage;
-                              return (
-                                <div
-                                  className={`pipeline-step ${found ? 'done' : current ? 'current' : ''}`}
-                                  key={stage}
-                                >
-                                  <div className="pipeline-marker">
-                                    {found ? Icons.check() : index + 1}
-                                  </div>
-                                  <div className="pipeline-copy">
-                                    <strong>{stageLabel(stage)}</strong>
-                                    <small>
-                                      {stage === 'QUEUED'
-                                        ? 'Queued for an isolated browser worker'
-                                        : stage === 'INSPECTING'
-                                          ? `${detail.observations.length} viewport observation(s) captured`
-                                          : stage === 'GENERATING_SCENARIOS'
-                                            ? 'Evidence-linked checks are being prepared'
-                                            : `${detail.scenarios.length} scenarios ready for review`}
-                                    </small>
-                                  </div>
-                                  {current && <span className="mini-spinner" />}
+                          {PIPELINE.map((stage, index) => {
+                            // A stage is done when a later one has started; the last ends the scan.
+                            const found =
+                              detail.stageEvents.some(
+                                (event) => PIPELINE.indexOf(event.stage) > index,
+                              ) ||
+                              (index === PIPELINE.length - 1 &&
+                                detail.stageEvents.some((event) => event.stage === stage));
+                            const current = !found && detail.currentStage === stage;
+                            return (
+                              <div
+                                className={`pipeline-step ${found ? 'done' : current ? 'current' : ''}`}
+                                key={stage}
+                              >
+                                <div className="pipeline-marker">
+                                  {found ? Icons.check() : index + 1}
                                 </div>
-                              );
-                            },
-                          )}
+                                <div className="pipeline-copy">
+                                  <strong>{stageLabel(stage)}</strong>
+                                  <small>
+                                    {stage === 'QUEUED'
+                                      ? 'Queued for an isolated browser worker'
+                                      : stage === 'INSPECTING'
+                                        ? `${detail.observations.length} viewport observation(s) captured`
+                                        : stage === 'GENERATING_SCENARIOS'
+                                          ? 'Evidence-linked checks are being prepared'
+                                          : `${detail.scenarios.length} scenarios ready for review`}
+                                  </small>
+                                </div>
+                                {current && <span className="mini-spinner" />}
+                              </div>
+                            );
+                          })}
                         </div>
                         {detail.errorMessage && (
                           <div className="error-box">
@@ -1260,7 +1402,7 @@ export default function HomePage() {
                           </div>
                         )}
                         <div className="run-actions">
-                          {scanIsActive && (
+                          {CANCELLABLE.includes(detail.status) && (
                             <button
                               className="text-button cancel-button"
                               onClick={() => void cancelScan()}
@@ -1431,7 +1573,8 @@ export default function HomePage() {
                                 {scenario.evidenceClass.replaceAll('_', ' ')}
                               </span>
                             </div>
-                            <p>{scenario.description || scenario.expectedResults.join(' ')}</p>
+                            <p>{scenario.expectedResults.join(' ')}</p>
+                            {scenario.description && <p>{scenario.description}</p>}
                             <div className="scenario-meta">
                               <span>{scenario.category}</span>
                               <span>{scenario.priority} priority</span>
@@ -1441,29 +1584,53 @@ export default function HomePage() {
                               </span>
                             </div>
                             <div className="scenario-assertion">
-                              {scenario.steps.map((step) => (
-                                <span key={step.evidenceId}>
+                              {scenario.steps.map((step, index) => (
+                                <span key={index}>
                                   ✓ {step.kind.replaceAll('_', ' ')}: “{step.expected}”
+                                  {step.value && step.value !== step.expected && ` → ${step.value}`}
+                                  {step.minCount && `, at least ${step.minCount} times`}
+                                  {step.kind !== 'page_language' &&
+                                    /\d/.test(step.expected) &&
+                                    ' (its numbers may change)'}
+                                  {` · ${step.viewportProjectIds.map(stageLabel).join(', ')}`}
                                 </span>
                               ))}
                             </div>
                           </div>
                         </div>
-                        <div className="scenario-actions">
-                          {scenario.reviewStatus === 'approved' ? (
-                            <span className="approved-label">✓ Approved</span>
-                          ) : scenario.reviewStatus === 'excluded' ? (
-                            <span className="excluded-label">Excluded</span>
+                        <div className="scenario-actions" id={`review-${scenario.id}`}>
+                          {['approved', 'excluded'].includes(scenario.reviewStatus) ? (
+                            <>
+                              <span className={`${scenario.reviewStatus}-label`}>
+                                {scenario.reviewStatus === 'approved' ? '✓ Approved' : 'Excluded'}
+                              </span>
+                              <button
+                                // Keys, so that a double-click on Undo cannot land on Exclude.
+                                key="undo"
+                                className="exclude-button"
+                                aria-label={`Undo review: ${scenario.title}`}
+                                onClick={() => void reviewScenario(scenario.id, 'needs_review')}
+                              >
+                                Undo
+                              </button>
+                            </>
                           ) : (
                             <>
+                              {scenario.executable ? (
+                                <button
+                                  className="approve-button"
+                                  aria-label={`Approve: ${scenario.title}`}
+                                  onClick={() => void reviewScenario(scenario.id, 'approved')}
+                                >
+                                  Approve
+                                </button>
+                              ) : (
+                                <span className="excluded-label">Not testable: weak evidence</span>
+                              )}
                               <button
-                                className="approve-button"
-                                onClick={() => void reviewScenario(scenario.id, 'approved')}
-                              >
-                                Approve
-                              </button>
-                              <button
+                                key="exclude"
                                 className="exclude-button"
+                                aria-label={`Exclude: ${scenario.title}`}
                                 onClick={() => void reviewScenario(scenario.id, 'excluded')}
                               >
                                 Exclude
@@ -1477,8 +1644,17 @@ export default function HomePage() {
                   <div className="review-footer sticky">
                     <div>
                       <strong>{approvedCount} approved</strong>
-                      <span> · Only read-only, evidence-backed assertions are exported.</span>
+                      <span> · Only evidence-backed checks are exported. Clicks run offline.</span>
                     </div>
+                    {readyScenarioCount > 0 && (
+                      <button
+                        className="secondary-button"
+                        disabled={busy}
+                        onClick={() => void approveReady()}
+                      >
+                        Approve all {readyScenarioCount} ready
+                      </button>
+                    )}
                     <button
                       className="primary-button"
                       disabled={busy || approvedCount === 0}
@@ -1513,7 +1689,10 @@ export default function HomePage() {
                     <div className="project-icon">{Icons.code()}</div>
                     <div className="project-info">
                       <strong>TypeScript · Playwright Test</strong>
-                      <p>Three browser profiles · JSON + HTML reports · Network policy included</p>
+                      <p>
+                        {detail.viewportProjectIds?.map(stageLabel).join(', ')} · JSON + HTML
+                        reports · Network policy included
+                      </p>
                     </div>
                     {currentProject.zipUrl && (
                       <a className="secondary-button" href={currentProject.zipUrl}>
@@ -1532,26 +1711,44 @@ export default function HomePage() {
                       </button>
                     )}
                   </div>
-                  {latestRun && (
-                    <div className="run-result">
-                      <div className="run-result-title">
-                        <strong>Latest execution</strong>
-                        <span className={`status-pill ${statusTone(latestRun.status)}`}>
-                          {stageLabel(latestRun.status)}
+                  {runs.map((run, index) => (
+                    <details
+                      className="run-result"
+                      key={run.id}
+                      // An older run stays open while one of its repairs still waits for a decision.
+                      open={
+                        index === 0 ||
+                        run.repairProposals.some((item) =>
+                          ['PROPOSED', 'APPLIED'].includes(item.status),
+                        )
+                      }
+                    >
+                      <summary className="run-result-title">
+                        <strong>
+                          {index === 0 ? 'Latest run' : 'Earlier run'} · project v{run.version}
+                          {run.repairProposals.some((item) => item.rerunId === run.id) &&
+                            ' · repair rerun of one test'}
+                        </strong>
+                        <small>{timeAgo(run.createdAt)}</small>
+                        <span className={`status-pill ${statusTone(run.status)}`}>
+                          {stageLabel(run.status)}
                         </span>
-                        {latestRun.reportUrl && (
-                          <a className="secondary-button" href={latestRun.reportUrl}>
-                            Download report + artifacts ↓
-                          </a>
-                        )}
-                      </div>
-                      {latestRun.summary ? (
+                      </summary>
+                      {run.reportUrl && (
+                        <a className="secondary-button" href={run.reportUrl}>
+                          Download report + artifacts ↓
+                        </a>
+                      )}
+                      {typeof run.summary?.failureMessage === 'string' && (
+                        <p className="run-failure">{run.summary.failureMessage}</p>
+                      )}
+                      {run.summary ? (
                         <div className="result-stats">
                           {[
-                            ['Total', latestRun.summary.total],
-                            ['Passed', latestRun.summary.passed],
-                            ['Failed', latestRun.summary.failed],
-                            ['Skipped', latestRun.summary.skipped],
+                            ['Total', run.summary.total],
+                            ['Passed', run.summary.passed],
+                            ['Failed', run.summary.failed],
+                            ['Skipped', run.summary.skipped],
                           ].map(([label, value]) => (
                             <div key={String(label)}>
                               <strong>{String(value ?? '—')}</strong>
@@ -1560,7 +1757,7 @@ export default function HomePage() {
                           ))}
                         </div>
                       ) : null}
-                      {latestRun.results
+                      {run.results
                         .filter((result) => result.outcome === 'failed')
                         .map((result) => (
                           <div className="failed-result" key={result.id}>
@@ -1569,22 +1766,20 @@ export default function HomePage() {
                             <p>{result.error?.message || 'Assertion did not pass.'}</p>
                           </div>
                         ))}
-                      {latestRun.results.some((result) => result.outcome === 'failed') &&
-                        latestRun.repairProposals.every(
-                          (proposal) => proposal.testRunId !== latestRun.id,
-                        ) && (
+                      {run.results.some((result) => result.outcome === 'failed') &&
+                        run.repairProposals.every((proposal) => proposal.testRunId !== run.id) && (
                           <button
                             className="secondary-button repair-analyze"
                             disabled={busy}
-                            onClick={() => void analyzeRepairs(latestRun.id)}
+                            onClick={() => void analyzeRepairs(run.id)}
                           >
                             Diagnose failure · review repair options
                           </button>
                         )}
-                      {latestRun.repairProposals.length > 0 && (
+                      {run.repairProposals.length > 0 && (
                         <div className="repair-list">
                           <h3>Failure diagnosis & repair history</h3>
-                          {latestRun.repairProposals.map((proposal) => (
+                          {run.repairProposals.map((proposal) => (
                             <article className="repair-card" key={proposal.id}>
                               <div className="repair-card-head">
                                 <strong>{stageLabel(proposal.failureCategory)}</strong>
@@ -1645,8 +1840,8 @@ export default function HomePage() {
                           ))}
                         </div>
                       )}
-                    </div>
-                  )}
+                    </details>
+                  ))}
                 </section>
               )}
             </>

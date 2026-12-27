@@ -1,50 +1,36 @@
-# Docker Optimization Report
+# Docker image sizes
 
-Date: 2026-12-10  
-Status: in progress (no commit)
+Measured on 2026-12-27 with Docker Desktop. "Disk" is what `docker images` shows; "download" is the compressed size.
 
-## Baseline
+| Image                     | Before (disk / download) | After (disk / download) | Used by                     |
+| ------------------------- | ------------------------ | ----------------------- | --------------------------- |
+| `aiwta-playwright-worker` | 5.38 GB / 1.44 GB        | 2.38 GB / 639 MB        | browser-worker, test-runner |
+| `aiwta-app`               | 1.92 GB / 444 MB         | 724 MB / 171 MB         | api, migrate                |
+| `aiwta-web`               | part of `aiwta-app`      | 249 MB / 61 MB          | web                         |
+| golden-site               | 226 MB / 56 MB           | 112 MB / 30.5 MB        | demo page                   |
 
-| Image | Size |
-| ----- | ---- |
-| `aiwta-playwright-worker:local` | 6.85 GB |
-| `ai-web-test-architect-golden-site` | 226 MB |
-| `postgres:18.7-bookworm` | 656 MB |
-| `redis:7.4.2-alpine` | 61 MB |
+An earlier version of this report listed 6.85 GB for the worker. That number could not be reproduced.
 
-## Changes applied
+## What made the difference
 
-### Workers run compiled JS instead of `tsx watch`
+- **Build tools stay out.** Each image is built in stages, and only compiled code and production packages are copied into the last one.
+- **Smaller browsers.** The worker has the headless Chromium shell and WebKit. Both workers only run browsers headless.
+- **Slim base images.** Debian slim for the API and workers, Alpine for the dashboard and demo page.
+- **No duplicated files.** `chown -R` on the whole workspace stored every file twice.
 
-| File | Change |
-| ---- | ------ |
-| `apps/browser-worker/package.json` | `start` → `node dist/main.js` (`dev` still uses `tsx watch`) |
-| `apps/test-runner/package.json` | same |
-| `infrastructure/docker/playwright-worker.Dockerfile` | build both worker apps; default CMD uses `start` |
-| `docker-compose.yml` | browser-worker + test-runner commands use `start` |
+## Things to know
 
-Rationale: Compose previously ran `dev` (file watcher) inside containers, adding CPU/memory overhead for steady-state local runs. Compiled entrypoints match how API already runs (`node dist/main.js`).
+- The Playwright version is written in `playwright-worker.Dockerfile` and in `apps/browser-worker/package.json`. Change both together.
+- `db:seed` does not run inside the API image. Seeding only checks the connection, so production does not need it.
+- The dashboard build downloads fonts from Google. If that fails, build again.
 
-## Already good (unchanged)
+## Further options
 
-- Manifest-first COPY + filtered `pnpm install` for workers
-- Chromium + WebKit only (no Firefox)
-- `.dockerignore` excludes web/api sources and `.env`
-- Non-root `pwuser`, `cap_drop: ALL`, `no-new-privileges`
-- Memory/CPU/pids limits on worker services
+| Option                                           | Estimated saving        | Trade-off                                            |
+| ------------------------------------------------ | ----------------------- | ---------------------------------------------------- |
+| Ship only the system libraries the browsers need | A few hundred MB        | The list must be checked at every Playwright upgrade |
+| Drop WebKit                                      | Over 400 MB             | No iPhone profile                                    |
+| Separate image for migrations                    | About 120 MB on the API | One more image to build                              |
+| Delete unused Prisma files                       | About 60 MB             | May break on a Prisma upgrade                        |
 
-## Deferred (measure before applying)
-
-1. Rebuild worker image and record new size / cold start time (`pnpm workers:build`)
-2. Multi-stage image separating build tools from runtime (risky with Playwright OS deps)
-3. Dropping unused workspace package.json copies from the install context if filters already exclude them safely
-
-## Rebuild note
-
-Image rebuild is heavy (~multi-GB). Run explicitly when ready:
-
-```powershell
-corepack pnpm workers:build
-```
-
-Then re-check `docker images aiwta-playwright-worker:local` and worker logs for a clean `start`.
+Recommendation: stop here. The remaining options save little or remove a feature. Bundling the browser fonts locally would improve build reliability more than any of them.

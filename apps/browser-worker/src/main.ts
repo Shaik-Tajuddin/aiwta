@@ -1,17 +1,6 @@
-import { Worker } from 'bullmq';
-import {
-  chromium,
-  webkit,
-  devices,
-  type Browser,
-  type BrowserContext,
-  type Page,
-} from 'playwright';
-import { randomUUID } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { Queue, Worker } from 'bullmq';
 import { prisma } from '@aiwta/database';
 import {
-  PageObservationSchema,
   redactSensitiveText,
   viewportProjectIds,
   type PageObservation,
@@ -20,13 +9,9 @@ import {
 import { generateScenarios } from '@aiwta/ai-provider';
 import { validateGeneratedScenarios } from '@aiwta/scenario-engine';
 import { validateTargetUrl, TargetPolicyError } from '@aiwta/security';
-import { ensureLocalDirectories, writeArtifact } from '@aiwta/storage';
-import {
-  extractPageExpression,
-  prepareFullPageExpression,
-  type ExtractedPage,
-  type FullPageMetrics,
-} from './page-script';
+import { ensureLocalDirectories, removeScanFiles } from '@aiwta/storage';
+import { inspectViewport } from './inspect';
+import { closeAbandonedScans, failScan, recordEvent } from './scan-status';
 
 const queueName = 'browser-inspection';
 const log = (message: string, context?: string) =>
@@ -52,209 +37,22 @@ function redisConnection() {
   };
 }
 
-function viewportOptions(id: ViewportProjectId) {
-  if (id === 'desktop-chromium')
-    return {
-      engine: 'chromium' as const,
-      context: {
-        viewport: { width: 1440, height: 900 },
-        deviceScaleFactor: 1,
-        isMobile: false,
-        hasTouch: false,
-      },
-    };
-  if (id === 'mobile-chromium') {
-    const device = devices['Pixel 7'];
-    if (!device)
-      throw new Error('Pinned Playwright release does not contain the Pixel 7 descriptor.');
-    return { engine: 'chromium' as const, context: { ...device } };
-  }
-  const device = devices['iPhone 13'];
-  if (!device)
-    throw new Error('Pinned Playwright release does not contain the iPhone 13 descriptor.');
-  return { engine: 'webkit' as const, context: { ...device } };
-}
+class ScanCancelledError extends Error {}
 
-function safeHref(value: string, base: string): string | undefined {
-  try {
-    const url = new URL(value, base);
-    url.search = '';
-    url.hash = '';
-    return `${url.origin}${url.pathname}`.slice(0, 2048);
-  } catch {
-    return undefined;
-  }
-}
-
-async function collectObservation(input: {
-  page: Page;
-  scanId: string;
-  requestedUrl: string;
-  viewportProjectId: ViewportProjectId;
-  viewport: { width: number; height: number; isMobile: boolean };
-  pageStatus: 'loaded' | 'partial' | 'failed';
-  consoleIssues: string[];
-}) {
-  const { page, scanId, requestedUrl, viewportProjectId } = input;
-  const extracted = await page.evaluate<ExtractedPage>(extractPageExpression);
-
-  // Observe first, then unlock overflow / scroll so the screenshot includes clipped sections.
-  const pageSize = await page
-    .evaluate<FullPageMetrics>(prepareFullPageExpression)
-    .catch(() => ({ width: input.viewport.width, height: input.viewport.height }));
-  const captureHeight = Math.min(Math.max(pageSize.height, input.viewport.height, 1), 16000);
-  await page
-    .setViewportSize({ width: input.viewport.width, height: captureHeight })
-    .catch(() => undefined);
-  const screenshot = await page
-    .screenshot({ fullPage: true, animations: 'disabled', timeout: 20000 })
-    .catch(() => undefined);
-  const screenshotArtifact = screenshot
-    ? await writeArtifact(scanId, `screenshot-${viewportProjectId}`, '.png', screenshot)
-    : undefined;
-  const titleEvidenceId = extracted.title ? `${viewportProjectId}-title` : undefined;
-  const model: PageObservation = PageObservationSchema.parse({
-    id: randomUUID(),
-    scanId,
-    viewportProjectId,
-    requestedUrl,
-    finalUrl: safeHref(extracted.finalUrl, requestedUrl) || requestedUrl,
-    title: extracted.title ? redactSensitiveText(extracted.title) : null,
-    ...(titleEvidenceId ? { titleEvidenceId } : {}),
-    capturedAt: new Date().toISOString(),
-    viewport: input.viewport,
-    pageStatus: input.pageStatus,
-    headings: extracted.headings.map((heading) => ({
-      level: heading.level,
-      text: redactSensitiveText(heading.text).slice(0, 300),
-      evidenceId: `${viewportProjectId}-heading-${heading.index}`,
-    })),
-    landmarks: extracted.landmarks.map((item) => ({
-      role: item.role,
-      ...(item.label ? { label: redactSensitiveText(item.label).slice(0, 200) } : {}),
-      evidenceId: `${viewportProjectId}-landmark-${item.index}`,
-    })),
-    elements: extracted.controls.map((element) => ({
-      id: `${viewportProjectId}-element-${element.index}`,
-      type: element.type as PageObservation['elements'][number]['type'],
-      ...(element.role ? { role: element.role } : {}),
-      ...(element.accessibleName
-        ? { accessibleName: redactSensitiveText(element.accessibleName).slice(0, 200) }
-        : {}),
-      ...(element.label ? { label: redactSensitiveText(element.label).slice(0, 200) } : {}),
-      ...(element.href ? { href: safeHref(element.href, requestedUrl) } : {}),
-      ...(element.inputType ? { inputType: element.inputType.slice(0, 30) } : {}),
-      visible: element.visible,
-      enabled: element.enabled,
-      ...(typeof element.required === 'boolean' ? { required: element.required } : {}),
-      evidenceId: `${viewportProjectId}-element-${element.index}`,
-    })),
-    documentOverflow: extracted.documentOverflow,
-    consoleIssues: input.consoleIssues.slice(0, 30),
-    ...(screenshotArtifact ? { screenshotArtifactId: screenshotArtifact.id } : {}),
-  });
-  const evidenceArtifact = await writeArtifact(
-    scanId,
-    `observation-${viewportProjectId}`,
-    '.json',
-    JSON.stringify(model, null, 2),
-  );
-  return {
-    model: { ...model, evidenceArtifactId: evidenceArtifact.id },
-    screenshotArtifact,
-    evidenceArtifact,
-  };
-}
-
-async function inspectViewport(
-  scanId: string,
-  requestedUrl: string,
-  id: ViewportProjectId,
-): Promise<Awaited<ReturnType<typeof collectObservation>>> {
-  const config = viewportOptions(id);
-  const browser: Browser =
-    config.engine === 'webkit'
-      ? await webkit.launch({ headless: true })
-      : await chromium.launch({ headless: true });
-  let context: BrowserContext | undefined;
-  try {
-    const contextOptions = { ...config.context } as Parameters<Browser['newContext']>[0];
-    context = await browser.newContext(contextOptions);
-    await context.route('**/*', async (route) => {
-      const target = route.request().url();
-      if (/^(data|blob|about):/i.test(target)) {
-        await route.continue();
-        return;
-      }
-      try {
-        await validateTargetUrl(target);
-        await route.continue();
-      } catch (error) {
-        log(
-          `Blocked browser request under target policy (${error instanceof TargetPolicyError ? error.code : 'URL_POLICY'}).`,
-          id,
-        );
-        await route.abort('blockedbyclient');
-      }
-    });
-    const page = await context.newPage();
-    const consoleIssues: string[] = [];
-    page.on('console', (message) => {
-      if (message.type() === 'error' && consoleIssues.length < 30)
-        consoleIssues.push(redactSensitiveText(message.text()));
-    });
-    page.on('pageerror', (error) => {
-      if (consoleIssues.length < 30) consoleIssues.push(redactSensitiveText(error.message));
-    });
-    let status: 'loaded' | 'partial' | 'failed' = 'loaded';
-    try {
-      await page.goto(requestedUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
-    } catch (error) {
-      status = page.url() === 'about:blank' ? 'failed' : 'partial';
-      consoleIssues.push(
-        redactSensitiveText(error instanceof Error ? error.message : 'Navigation failed.'),
-      );
-    }
-    // domcontentloaded fires before client-side apps render; wait (bounded) for network idle
-    // so the capture includes the rendered page rather than an empty shell.
-    if (status !== 'failed') {
-      await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => undefined);
-    }
-    await page
-      .locator('body')
-      .waitFor({ state: 'visible', timeout: 2000 })
-      .catch(() => undefined);
-    const rawViewport = await page
-      .evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
-      .catch(() => ({ width: 1440, height: 900 }));
-    return await collectObservation({
-      page,
-      scanId,
-      requestedUrl,
-      viewportProjectId: id,
-      viewport: { ...rawViewport, isMobile: id !== 'desktop-chromium' },
-      pageStatus: status,
-      consoleIssues,
-    });
-  } finally {
-    await context?.close().catch(() => undefined);
-    await browser.close().catch(() => undefined);
-  }
-}
-
-async function recordStage(
+/** Moves the scan forward unless it was cancelled, so that a late worker cannot undo a cancellation. */
+async function setStage(
   scanId: string,
   stage: string,
   status: string,
   message: string,
   metadata?: object,
 ) {
-  await prisma.scan
-    .update({ where: { id: scanId }, data: { currentStage: stage } })
-    .catch(() => undefined);
-  await prisma.scanStageEvent.create({
-    data: { scanId, stage, status, message, ...(metadata ? { metadata } : {}) },
+  const updated = await prisma.scan.updateMany({
+    where: { id: scanId, status: { not: 'CANCELLED' } },
+    data: { status: stage, currentStage: stage },
   });
+  if (updated.count === 0) throw new ScanCancelledError();
+  await recordEvent(scanId, stage, status, message, metadata);
 }
 
 function responsiveFindings(observations: PageObservation[]) {
@@ -342,7 +140,8 @@ function responsiveFindings(observations: PageObservation[]) {
 
 async function processScan(scanId: string) {
   const scan = await prisma.scan.findUnique({ where: { id: scanId } });
-  if (!scan || scan.status === 'CANCELLED') return;
+  // A redelivered job must not redo a finished scan, because that would erase the reviews.
+  if (!scan || !['QUEUED', 'INSPECTING', 'GENERATING_SCENARIOS'].includes(scan.status)) return;
   try {
     await ensureLocalDirectories();
     const checkedUrl = await validateTargetUrl(scan.requestedUrl);
@@ -352,11 +151,7 @@ async function processScan(scanId: string) {
       (id): id is ViewportProjectId => viewportProjectIds.includes(id as ViewportProjectId),
     );
     if (!ids.length) throw new Error('No supported viewport projects were selected.');
-    await prisma.scan.update({
-      where: { id: scanId },
-      data: { status: 'INSPECTING', currentStage: 'INSPECTING' },
-    });
-    await recordStage(
+    await setStage(
       scanId,
       'INSPECTING',
       'RUNNING',
@@ -406,7 +201,7 @@ async function processScan(scanId: string) {
           metadata: { viewportProjectId: id },
         },
       });
-      await recordStage(scanId, 'INSPECTING', 'INFO', `Captured ${id} observation.`, {
+      await recordEvent(scanId, 'INSPECTING', 'INFO', `Captured ${id} observation.`, {
         viewportProjectId: id,
         pageStatus: result.model.pageStatus,
       });
@@ -424,11 +219,7 @@ async function processScan(scanId: string) {
           evidenceIds: finding.evidenceIds,
         },
       });
-    await prisma.scan.update({
-      where: { id: scanId },
-      data: { status: 'GENERATING_SCENARIOS', currentStage: 'GENERATING_SCENARIOS' },
-    });
-    await recordStage(
+    await setStage(
       scanId,
       'GENERATING_SCENARIOS',
       'RUNNING',
@@ -481,11 +272,7 @@ async function processScan(scanId: string) {
         durationMs: Date.now() - started,
       },
     });
-    await prisma.scan.update({
-      where: { id: scanId },
-      data: { status: 'SCENARIOS_READY', currentStage: 'SCENARIOS_READY' },
-    });
-    await recordStage(
+    await setStage(
       scanId,
       'SCENARIOS_READY',
       'COMPLETED',
@@ -498,6 +285,10 @@ async function processScan(scanId: string) {
       },
     );
   } catch (error) {
+    if (error instanceof ScanCancelledError) {
+      log('Scan was cancelled.', scanId);
+      return;
+    }
     const code =
       error instanceof TargetPolicyError
         ? error.code
@@ -506,28 +297,7 @@ async function processScan(scanId: string) {
       error instanceof Error
         ? redactSensitiveText(error.message).slice(0, 500)
         : 'Scan failed for an unknown reason.';
-    await prisma.scan
-      .update({
-        where: { id: scanId },
-        data: {
-          status: 'FAILED',
-          currentStage: 'FAILED',
-          errorCode: code,
-          errorMessage: safeMessage,
-        },
-      })
-      .catch(() => undefined);
-    await prisma.scanStageEvent
-      .create({
-        data: {
-          scanId,
-          stage: 'FAILED',
-          status: 'FAILED',
-          message: safeMessage,
-          metadata: { code },
-        },
-      })
-      .catch(() => undefined);
+    await failScan(scanId, code, safeMessage);
     log(`Scan failed (${code}): ${safeMessage}`, scanId);
   }
 }
@@ -543,6 +313,8 @@ void ensureLocalDirectories()
         const scanId = typeof job.data?.scanId === 'string' ? job.data.scanId : '';
         if (!scanId) throw new Error('Queue job is missing scanId.');
         await processScan(scanId);
+        // The scan was deleted while it ran, so nothing else would remove the files written since.
+        if (!(await prisma.scan.count({ where: { id: scanId } }))) await removeScanFiles(scanId);
       },
       {
         connection: redisConnection(),
@@ -550,19 +322,40 @@ void ensureLocalDirectories()
         lockDuration: Number(process.env.BROWSER_JOB_TIMEOUT_MS || 180000) + 30000,
       },
     );
+    const queue = new Queue(queueName, { connection: redisConnection() });
+    const sweep = () => {
+      void closeAbandonedScans(queue).catch((error) =>
+        log(`Could not check for abandoned scans: ${redactSensitiveText(String(error))}`),
+      );
+    };
+    sweep();
+    setInterval(sweep, 60000).unref();
     worker.on('ready', () =>
       log(
         `Connected to Redis and listening for browser-inspection jobs (concurrency=${concurrency}).`,
       ),
     );
-    worker.on('failed', (job, error) =>
-      log(`Job ${job?.id ?? 'unknown'} failed: ${redactSensitiveText(error.message)}`),
-    );
+    worker.on('failed', (job, error) => {
+      log(`Job ${job?.id ?? 'unknown'} failed: ${redactSensitiveText(error.message)}`);
+      // Reached only when the worker died or the database was down, because processScan records ordinary failures itself.
+      if (job?.data?.scanId && job.finishedOn)
+        void failScan(
+          job.data.scanId,
+          'WORKER_FAILED',
+          'The browser worker stopped before the scan finished. Start a new scan.',
+        ).catch(() => undefined);
+    });
     process.on('SIGTERM', () => {
-      void worker.close().finally(() => prisma.$disconnect());
+      void worker
+        .close()
+        .finally(() => queue.close())
+        .finally(() => prisma.$disconnect());
     });
     process.on('SIGINT', () => {
-      void worker.close().finally(() => prisma.$disconnect());
+      void worker
+        .close()
+        .finally(() => queue.close())
+        .finally(() => prisma.$disconnect());
     });
   })
   .catch((error) => {

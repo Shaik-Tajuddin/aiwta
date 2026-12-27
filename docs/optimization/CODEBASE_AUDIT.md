@@ -6,14 +6,14 @@ Constraint: do not commit until explicitly requested.
 
 ## Architecture snapshot
 
-| Area | Location | Role |
-| ---- | -------- | ---- |
-| Web dashboard | `apps/web` | Next.js 15, React 19 — landing + workspace UI |
-| API | `apps/api` | NestJS 11 — scans, artifacts, generate, repairs |
-| Browser worker | `apps/browser-worker` | Playwright inspect + AI scenario generation (BullMQ) |
-| Test runner | `apps/test-runner` | Executes generated Playwright projects (BullMQ) |
-| Golden fixture | `apps/golden-site` | Trusted local target (`:3010` / Docker `:8080`) |
-| Shared libs | `packages/*` | contracts, database, AI, scenarios, storage, security, code-gen |
+| Area           | Location              | Role                                                            |
+| -------------- | --------------------- | --------------------------------------------------------------- |
+| Web dashboard  | `apps/web`            | Next.js 15, React 19 — landing + workspace UI                   |
+| API            | `apps/api`            | NestJS 11 — scans, artifacts, generate, repairs                 |
+| Browser worker | `apps/browser-worker` | Playwright inspect + AI scenario generation (BullMQ)            |
+| Test runner    | `apps/test-runner`    | Executes generated Playwright projects (BullMQ)                 |
+| Golden fixture | `apps/golden-site`    | Trusted local target (`:3010` / Docker `:8080`)                 |
+| Shared libs    | `packages/*`          | contracts, database, AI, scenarios, storage, security, code-gen |
 
 Stack matches `AGENTS.md`: Postgres + Redis via Compose; workers share `aiwta-playwright-worker:local`.
 
@@ -55,20 +55,20 @@ Opportunities (preserve Chromium + WebKit):
 
 ### 2. Frontend payload concentrated in one route
 
-| File | Size |
-| ---- | ---- |
-| `apps/web/app/workspace/page.tsx` | ~65.5 KB |
-| `apps/web/app/globals.css` | ~53.9 KB |
+| File                                       | Size                          |
+| ------------------------------------------ | ----------------------------- |
+| `apps/web/app/workspace/page.tsx`          | ~65.5 KB                      |
+| `apps/web/app/globals.css`                 | ~53.9 KB                      |
 | Dev chunk `main-app.js` (existing `.next`) | ~7.6 MB (dev, not production) |
 
 Web surface is small (few routes/components) but the workspace page is a monolith: state, polling, scan pipeline UI, observations, scenarios, generate/repair flows. Split by view + dynamic import is the main FE win; do not add UI libraries.
 
 ### 3. Unused / redundant declared dependencies
 
-| Package | Declared in | Used? |
-| ------- | ----------- | ----- |
-| `zod` | `@aiwta/ai-provider`, `@aiwta/scenario-engine` | **No** — only `@aiwta/contracts` imports `zod` |
-| `typescript`, `tsx`, `@types/node` | Many packages as direct `devDependencies` | Used, but repeated; candidate for pnpm `catalog:` / root hoisting |
+| Package                            | Declared in                                    | Used?                                                             |
+| ---------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------- |
+| `zod`                              | `@aiwta/ai-provider`, `@aiwta/scenario-engine` | **No** — only `@aiwta/contracts` imports `zod`                    |
+| `typescript`, `tsx`, `@types/node` | Many packages as direct `devDependencies`      | Used, but repeated; candidate for pnpm `catalog:` / root hoisting |
 
 ### 4. Transitive multi-version noise (39 packages)
 

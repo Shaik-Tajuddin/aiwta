@@ -78,6 +78,9 @@ importers:
       '@types/node':
         specifier: 20.17.30
         version: 20.17.30
+      tsx:
+        specifier: 4.20.6
+        version: 4.20.6
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -87,6 +90,9 @@ importers:
       '@aiwta/ai-provider':
         specifier: workspace:*
         version: link:../../packages/ai-provider
+      '@aiwta/code-generator':
+        specifier: workspace:*
+        version: link:../../packages/code-generator
       '@aiwta/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -142,9 +148,18 @@ importers:
         specifier: 5.61.0
         version: 5.61.0
     devDependencies:
+      '@aiwta/scenario-engine':
+        specifier: workspace:*
+        version: link:../../packages/scenario-engine
+      '@playwright/test':
+        specifier: 1.65.2
+        version: 1.65.2
       '@types/node':
         specifier: 20.17.30
         version: 20.17.30
+      ipaddr.js:
+        specifier: 2.2.0
+        version: 2.2.0
       tsx:
         specifier: 4.20.6
         version: 4.20.6
@@ -159,7 +174,7 @@ importers:
         version: link:../../packages/contracts
       next:
         specifier: 15.5.29
-        version: 15.5.29(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+        version: 15.5.29(@playwright/test@1.65.2)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
       react:
         specifier: 19.1.1
         version: 19.1.1
@@ -176,6 +191,9 @@ importers:
       '@types/react-dom':
         specifier: 19.1.9
         version: 19.1.9(@types/react@19.1.12)
+      tsx:
+        specifier: 4.20.6
+        version: 4.20.6
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -201,6 +219,9 @@ importers:
       '@aiwta/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@aiwta/security':
+        specifier: workspace:*
+        version: link:../security
       '@aiwta/storage':
         specifier: workspace:*
         version: link:../storage
@@ -208,6 +229,9 @@ importers:
         specifier: 7.0.1
         version: 7.0.1(bare-buffer@3.7.4)
     devDependencies:
+      '@playwright/test':
+        specifier: 1.65.2
+        version: 1.65.2
       '@types/archiver':
         specifier: 6.0.3
         version: 6.0.3
@@ -239,10 +263,10 @@ importers:
       '@prisma/client':
         specifier: 6.18.0
         version: 6.18.0(prisma@6.18.0(typescript@5.9.3))(typescript@5.9.3)
-    devDependencies:
       prisma:
         specifier: 6.18.0
         version: 6.18.0(typescript@5.9.3)
+    devDependencies:
       tsx:
         specifier: 4.20.6
         version: 4.20.6
@@ -947,6 +971,11 @@ packages:
   '@pkgjs/parseargs@0.11.0':
     resolution: {integrity: sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg==}
     engines: {node: '>=14'}
+
+  '@playwright/test@1.65.2':
+    resolution: {integrity: sha512-YCNiTHPXCL7V3SOXfjAW27WcmwhqtInvsSbz8by1nRKZ7n6/GGgZfXtEx2ALLs+yUpiMptPFCT9V4HskTVw8Tg==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   '@prisma/client@6.18.0':
     resolution: {integrity: sha512-jnL2I9gDnPnw4A+4h5SuNn8Gc+1mL1Z79U/3I9eE2gbxJG1oSA+62ByPW4xkeDgwE0fqMzzpAZ7IHxYnLZ4iQA==}
@@ -3186,6 +3215,10 @@ snapshots:
   '@pkgjs/parseargs@0.11.0':
     optional: true
 
+  '@playwright/test@1.65.2':
+    dependencies:
+      playwright: 1.65.2
+
   '@prisma/client@6.18.0(prisma@6.18.0(typescript@5.9.3))(typescript@5.9.3)':
     optionalDependencies:
       prisma: 6.18.0(typescript@5.9.3)
@@ -4287,7 +4320,7 @@ snapshots:
 
   neo-async@2.6.2: {}
 
-  next@15.5.29(react-dom@19.1.1(react@19.1.1))(react@19.1.1):
+  next@15.5.29(@playwright/test@1.65.2)(react-dom@19.1.1(react@19.1.1))(react@19.1.1):
     dependencies:
       '@next/env': 15.5.29
       '@swc/helpers': 0.5.15
@@ -4305,6 +4338,7 @@ snapshots:
       '@next/swc-linux-x64-musl': 15.5.29
       '@next/swc-win32-arm64-msvc': 15.5.29
       '@next/swc-win32-x64-msvc': 15.5.29
+      '@playwright/test': 1.65.2
       sharp: 0.34.5
     transitivePeerDependencies:
       - '@babel/core'

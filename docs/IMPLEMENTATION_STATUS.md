@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated: 2026-12-09
+Updated: 2026-12-27
 
 ## Confirmed scope
 
@@ -9,7 +9,7 @@ Updated: 2026-12-09
 - Three browser projects: desktop Chromium, mobile Chromium emulation, and mobile WebKit emulation.
 - One authorized public/test/staging URL per scan; no product login, target login, imported storage state, crawling, form submission, or external side effects.
 - Controlled golden-site fixtures are the primary benchmark. No blanket 100% accuracy claim.
-- OpenAI-compatible provider values remain backend-only in `.env`; the deterministic mock is the safe default.
+- OpenAI-compatible provider values remain backend-only in `.env`; the built-in test engine is the default and needs no AI.
 
 ## Implemented
 
@@ -18,29 +18,24 @@ Updated: 2026-12-09
 - API endpoints for scan lifecycle, human scenario review, artifact/project/report downloads, test execution, and repair proposal review/rerun.
 - Dashboard for scan submission, evidence and responsive findings, scenario approval, project export, execution summary, report download, and repair review.
 - Target URL/DNS policy with an exact `host:port` fixture allowlist; browser request routing rechecks redirects and subresources.
-- Sanitized evidence-first mock/OpenAI-compatible scenario generation, evidence validation, read-only deterministic Playwright project generation, and ZIP export.
+- Scenario generation by the built-in engine or an OpenAI-compatible provider, evidence validation, deterministic Playwright project generation, and ZIP export.
 - Isolated runner with package/script allowlists, disabled install scripts, per-project results, HTML/JSON reports, screenshots/traces, and downloadable execution-report ZIP.
 - Conservative failure classification and an explicit-review repair path. Only eligible evidence-linked locator timeouts can propose increasing the Playwright assertion wait (5 seconds at a time, capped at 15 seconds and two attempts). The expected value/assertion is never changed; an approved repair creates a new project version and reruns only the affected scenario/profile. Other failures remain for human review.
 
-## Validation completed in the workspace
+## Validation completed on Windows 11 with Docker Desktop
 
-- `corepack pnpm install --frozen-lockfile` succeeded; the lockfile is current.
-- Prisma schema validation and Prisma Client generation passed with a local placeholder `DATABASE_URL`.
-- `prisma migrate diff --from-empty --to-schema-datamodel` matches the checked-in initial migration. The migration has **not** been applied to a database.
-- `corepack pnpm typecheck` passed for all packages and apps.
-- `corepack pnpm test` passed: 19 unit tests across contracts, security, storage, scenario-engine, code-generator, and AI-provider packages. Tests include relative artifact-root resolution, explicit assertion-timeout parsing, ZIP entries, and storage-boundary checks.
-- `corepack pnpm build` passed, including NestJS, both workers, and the Next.js production build.
-- `corepack pnpm lint` passed (TypeScript no-emit checks).
+- `pnpm test`, `pnpm build` and `pnpm lint` pass, including tests that drive real Chromium and WebKit browsers.
+- All images build, and the checked-in migration applies to a clean PostgreSQL 18 database.
+- Golden fixture through the running app with the built-in engine, no AI, and all three profiles: 27 scenarios; 71 tests passed, 10 skipped because the check does not apply to that profile, 0 failed. An earlier run, before the last changes, had one WebKit click timeout while the machine was also compiling; the rerun passed. The screenshot, project ZIP and report downloads work.
+- Repair on a page with a delayed heading: failure, diagnosis, approval and a scoped rerun that ended as `VERIFIED`.
+- A real, animation-heavy marketing site with all three profiles: complete screenshots, and 106 tests passed, 14 skipped, 0 failed in about 2 minutes.
+- API tests against a real PostgreSQL database: ordering, bulk approval, simultaneous exports and reviews, deleting during a run, and Redis outage.
+- Failure cases: HTTP 503 page, deleting a scan while it is inspected, redirect to an internal address, cancelling a running scan, Redis outage, and abandoned runs.
 
-## Still required on the owner's Windows/Docker Desktop machine
+## Not validated
 
-The execution environment used for this build has no Docker CLI, PostgreSQL, Redis, or installed browser binaries. Therefore these are **not yet validated**:
+- A real AI provider request. All runs used the built-in engine.
+- The ZIP extracted and run by hand on Windows, as in the README checklist. The runner installs and runs the same files in a Linux container.
+- A Linux host, a TLS reverse proxy, and the CI workflow on GitHub.
 
-- Docker Compose health and worker image builds.
-- Applying the checked-in migration to PostgreSQL 18 and seeding a clean database.
-- Golden-site browser capture through all three projects.
-- Full test-runner job, HTML/JSON report collection, screenshot/trace ZIP download, and bounded repair rerun.
-- A clean-room extraction/install/Playwright execution of the exported ZIP.
-- A real provider request (provider endpoint/model/key are intentionally unset).
-
-Use the PowerShell acceptance flow in `README.md`; keep `AI_PROVIDER=mock` for the first end-to-end fixture run. The real provider call can be validated later after the owner supplies local `.env` values. The MVP should not be marked end-to-end complete until the Docker golden-fixture flow and clean-room ZIP run pass.
+See [CODE_REVIEW.md](CODE_REVIEW.md) for the fixed issues and [IMPROVEMENTS.md](IMPROVEMENTS.md) for what remains.

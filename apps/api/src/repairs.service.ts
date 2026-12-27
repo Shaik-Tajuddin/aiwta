@@ -2,12 +2,24 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { randomUUID, createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { FailureCategorySchema, RepairPatchSchema, redactSensitiveText } from '@aiwta/contracts';
+import {
+  FailureCategorySchema,
+  RepairPatchSchema,
+  TestScenarioSchema,
+  isExecutableScenario,
+  redactSensitiveText,
+} from '@aiwta/contracts';
 import { prisma } from '@aiwta/database';
 import { classifyExecutionFailure, explicitAssertionTimeoutMs } from '@aiwta/scenario-engine';
 import { artifactPath, projectPath } from '@aiwta/storage';
 import { zipProject } from '@aiwta/code-generator';
 import { QueueService } from './queue.service';
+
+const ExecutionFieldsSchema = TestScenarioSchema.pick({
+  risk: true,
+  evidenceClass: true,
+  steps: true,
+}).strip();
 
 const scenarioIdFromTestKey = (testKey: string) =>
   testKey.match(
@@ -74,6 +86,12 @@ function maxRepairAttempts(): number {
   return Number.isFinite(configured) ? Math.max(0, Math.min(2, Math.floor(configured))) : 2;
 }
 
+const notReviewable = () =>
+  new BadRequestException({
+    code: 'REPAIR_PROPOSAL_NOT_REVIEWABLE',
+    message: 'Only a pending, bounded repair proposal can be approved or rejected.',
+  });
+
 @Injectable()
 export class RepairsService {
   constructor(private readonly queues: QueueService) {}
@@ -133,6 +151,7 @@ export class RepairsService {
       const evidenceIds = Array.isArray(scenario?.evidenceIds)
         ? scenario.evidenceIds.filter((item): item is string => typeof item === 'string')
         : [];
+      const fields = ExecutionFieldsSchema.safeParse(scenario);
       const attempt =
         (await prisma.repairProposal.count({
           where: {
@@ -151,8 +170,9 @@ export class RepairsService {
         reason = 'The configured repair-attempt budget is exhausted. No patch was generated.';
       } else if (
         failureCategory === 'LOCATOR_NOT_FOUND' &&
-        scenario?.risk === 'read_only' &&
-        scenario.reviewStatus === 'approved' &&
+        fields.success &&
+        isExecutableScenario(fields.data) &&
+        scenario?.reviewStatus === 'approved' &&
         evidenceIds.length > 0 &&
         observedAssertionTimeoutMs !== null
       ) {
@@ -220,15 +240,15 @@ export class RepairsService {
         code: 'REPAIR_PROPOSAL_NOT_FOUND',
         message: 'Repair proposal not found.',
       });
-    if (proposal.status !== 'PROPOSED')
-      throw new BadRequestException({
-        code: 'REPAIR_PROPOSAL_NOT_REVIEWABLE',
-        message: 'Only a pending, bounded repair proposal can be approved or rejected.',
-      });
+    if (proposal.status !== 'PROPOSED') throw notReviewable();
     if (action === 'reject') {
-      const rejected = await prisma.repairProposal.update({
-        where: { id: proposalId },
+      const claimed = await prisma.repairProposal.updateMany({
+        where: { id: proposalId, status: 'PROPOSED' },
         data: { status: 'REJECTED', reviewedAt: new Date() },
+      });
+      if (claimed.count === 0) throw notReviewable();
+      const rejected = await prisma.repairProposal.findUniqueOrThrow({
+        where: { id: proposalId },
         include: { rerun: { select: { id: true, status: true } } },
       });
       return proposalDto(rejected);
@@ -324,12 +344,18 @@ export class RepairsService {
             proposalId: proposal.id,
             attempt: proposal.attempt,
             sourceProjectId: proposal.sourceProject.id,
-            patch,
+            patch: patch.data,
             evidenceIds: proposal.evidenceIds,
           },
         ],
       };
       const { appliedProject, updated } = await prisma.$transaction(async (transaction) => {
+        // Claim it first: a second review waits here, then finds it taken.
+        const claimed = await transaction.repairProposal.updateMany({
+          where: { id: proposal.id, status: 'PROPOSED' },
+          data: { status: 'APPLIED', reviewedAt: new Date() },
+        });
+        if (claimed.count === 0) throw notReviewable();
         const created = await transaction.generatedProject.create({
           data: {
             id: projectId,
@@ -352,7 +378,7 @@ export class RepairsService {
         });
         const reviewed = await transaction.repairProposal.update({
           where: { id: proposal.id },
-          data: { status: 'APPLIED', appliedProjectId: created.id, reviewedAt: new Date() },
+          data: { appliedProjectId: created.id },
           include: { rerun: { select: { id: true, status: true } } },
         });
         return { appliedProject: created, updated: reviewed };
@@ -421,21 +447,30 @@ export class RepairsService {
           'The failed test could not be safely scoped to a single generated scenario and browser project.',
       });
     }
-    const run = await prisma.testRun.create({
-      data: {
-        projectId: proposal.appliedProject.id,
-        status: 'QUEUED',
-        testFilter: `\\[${scenarioId}\\]`,
-        projectFilter: proposal.projectName,
-      },
-    });
-    await prisma.repairProposal.update({
-      where: { id: proposal.id },
-      data: { status: 'RERUN_QUEUED', rerunId: run.id },
-    });
-    await prisma.generatedProject.update({
-      where: { id: proposal.appliedProject.id },
-      data: { status: 'QUEUED' },
+    const appliedProjectId = proposal.appliedProject.id;
+    const run = await prisma.$transaction(async (transaction) => {
+      const claimed = await transaction.generatedProject.updateMany({
+        where: { id: appliedProjectId, status: { notIn: ['QUEUED', 'RUNNING'] } },
+        data: { status: 'QUEUED' },
+      });
+      if (claimed.count === 0)
+        throw new BadRequestException({
+          code: 'PROJECT_NOT_READY',
+          message: 'This project version already has an active execution.',
+        });
+      const created = await transaction.testRun.create({
+        data: {
+          projectId: appliedProjectId,
+          status: 'QUEUED',
+          testFilter: `\\[${scenarioId}\\]`,
+          projectFilter: proposal.projectName,
+        },
+      });
+      await transaction.repairProposal.update({
+        where: { id: proposal.id },
+        data: { status: 'RERUN_QUEUED', rerunId: created.id },
+      });
+      return created;
     });
     try {
       await this.queues.enqueueTestRun(run.id);

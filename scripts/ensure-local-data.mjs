@@ -3,8 +3,8 @@
  * Ensure .local/{artifacts,projects,private} exist and are writable by
  * Docker workers (pwuser) on Docker Desktop bind mounts.
  *
- * On Windows, host-created dirs often appear inside Linux containers as
- * uid 1001 mode 755, which blocks pwuser (999). Granting Everyone FullControl
+ * On Windows, host-created dirs can appear inside Linux containers as owned by
+ * another uid with mode 755, which blocks the container user. Granting Everyone FullControl
  * makes Docker Desktop expose them as 0777.
  */
 import { spawnSync } from 'node:child_process';
@@ -27,11 +27,10 @@ for (const name of subdirs) {
     // Windows/bind mounts may ignore chmod; ACL grant below covers Desktop.
   }
   if (process.platform === 'win32') {
-    const result = spawnSync(
-      'icacls',
-      [dir, '/grant', '*S-1-1-0:(OI)(CI)F'],
-      { cwd: root, encoding: 'utf8' },
-    );
+    const result = spawnSync('icacls', [dir, '/grant', '*S-1-1-0:(OI)(CI)F'], {
+      cwd: root,
+      encoding: 'utf8',
+    });
     if (result.status !== 0) {
       console.warn(
         `Warning: could not grant Everyone ACL on ${name}: ${result.stderr || result.stdout || 'unknown error'}`,

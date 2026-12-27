@@ -12,10 +12,12 @@
   },
   "dependencies": {
     "@aiwta/contracts": "workspace:*",
+    "@aiwta/security": "workspace:*",
     "@aiwta/storage": "workspace:*",
     "archiver": "7.0.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@types/archiver": "6.0.3",
     "@types/node": "20.17.30",
     "tsx": "4.20.6",

@@ -5,13 +5,13 @@ Status: baseline + backlog (no UI rewrite yet)
 
 ## Baseline
 
-| Signal | Value |
-| ------ | ----- |
-| `/workspace` warm HTML | ~181 ms, ~19 KB body |
-| `workspace/page.tsx` | ~65.5 KB source (single client surface) |
-| `globals.css` | ~53.9 KB |
-| Dev `main-app.js` | ~7.6 MB (not production) |
-| Web deps | `next`, `react`, `react-dom`, `@aiwta/contracts` only |
+| Signal                 | Value                                                 |
+| ---------------------- | ----------------------------------------------------- |
+| `/workspace` warm HTML | ~181 ms, ~19 KB body                                  |
+| `workspace/page.tsx`   | ~65.5 KB source (single client surface)               |
+| `globals.css`          | ~53.9 KB                                              |
+| Dev `main-app.js`      | ~7.6 MB (not production)                              |
+| Web deps               | `next`, `react`, `react-dom`, `@aiwta/contracts` only |
 
 ## Findings
 

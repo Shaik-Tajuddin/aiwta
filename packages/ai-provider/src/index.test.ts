@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { redactSensitiveText } from '@aiwta/contracts';
+import { buildEngineScenarios } from '@aiwta/scenario-engine';
 import {
   assertSafeBaseUrl,
   AiProviderError,
   composeScenarioPrompt,
   DEFAULT_SCENARIO_SYSTEM_PROMPT,
+  generateScenarios,
+  parseScenarios,
   pickAssistantText,
   resolveReasoningEffort,
   resolveSystemPrompt,
@@ -27,6 +32,7 @@ const observation: PageObservation = {
   pageStatus: 'loaded',
   headings: [],
   landmarks: [],
+  images: [],
   elements: [
     {
       id: 'e',
@@ -53,6 +59,35 @@ test('redacts likely secrets from text', () => {
   const clean = redactSensitiveText('Bearer abcdefghijklmnopqrstuvwxyz and user@example.org');
   assert.ok(!clean.includes('user@example.org'));
   assert.ok(!clean.includes('abcdefghijklmnopqrstuvwxyz'));
+});
+
+test('oversized evidence stays valid JSON within the limit', () => {
+  const elements = Array.from({ length: 200 }, (_, index) => ({
+    id: `e${index}`,
+    type: 'link' as const,
+    accessibleName: `Product link ${index}`,
+    visible: true,
+    enabled: true,
+    evidenceId: `ev${index}`,
+  }));
+  const output = toSanitizedEvidence(
+    [
+      { ...observation, elements },
+      { ...observation, elements },
+    ],
+    8000,
+  );
+  assert.ok(output.length <= 8000);
+  assert.ok(JSON.parse(output)[0].controls.length > 0);
+});
+
+test('keeps valid scenarios and rejects an answer with none', () => {
+  const [valid] = buildEngineScenarios({ observations: [{ ...observation, title: 'Shop' }] });
+  assert.equal(parseScenarios({ scenarios: [valid, { title: 'incomplete' }] }).length, 1);
+  assert.throws(
+    () => parseScenarios({ scenarios: [{ title: 'incomplete' }] }),
+    /scenario contract/,
+  );
 });
 
 test('resolveSystemPrompt prefers override, then env, then built-in default', () => {
@@ -120,4 +155,55 @@ test('summarizeProviderErrorBody extracts provider message safely', () => {
   assert.equal(summarizeProviderErrorBody('{"message":"bad request"}'), 'bad request');
   assert.equal(summarizeProviderErrorBody('plain failure text'), 'plain failure text');
   assert.equal(summarizeProviderErrorBody(''), '');
+});
+
+test('the engine is the default provider and mock is its old name', async () => {
+  const previous = process.env.AI_PROVIDER;
+  delete process.env.AI_PROVIDER;
+  try {
+    for (const input of [{}, { provider: 'mock' }]) {
+      const result = await generateScenarios({ observations: [observation], ...input });
+      assert.deepEqual([result.provider, result.model], ['engine', 'rule-engine']);
+    }
+  } finally {
+    if (previous !== undefined) process.env.AI_PROVIDER = previous;
+  }
+});
+
+test('retries without the parameters that newer models reject', async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const server = http.createServer((request, response) => {
+    let text = '';
+    request.on('data', (chunk) => (text += chunk));
+    request.on('end', () => {
+      const body = JSON.parse(text) as Record<string, unknown>;
+      bodies.push(body);
+      const rejected = ['max_tokens', 'temperature'].find((name) => name in body);
+      response
+        .writeHead(rejected ? 400 : 200, { 'content-type': 'application/json' })
+        .end(
+          JSON.stringify(
+            rejected
+              ? { error: { message: `Unsupported parameter: '${rejected}'.`, param: rejected } }
+              : { choices: [{ message: { content: '{"scenarios":[]}' } }] },
+          ),
+        );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const input = {
+    observations: [],
+    provider: 'openai-compatible',
+    baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    model: 'new-model',
+    apiKey: 'test',
+    maxOutputTokens: 77,
+  };
+  try {
+    assert.deepEqual((await generateScenarios(input)).scenarios, []);
+    assert.equal(bodies.length, 3);
+    assert.equal(bodies[2]!.max_completion_tokens, 77);
+  } finally {
+    server.close();
+  }
 });

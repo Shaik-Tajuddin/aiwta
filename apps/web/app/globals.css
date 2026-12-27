@@ -10,7 +10,7 @@
   --accent-dark: #0d5f59;
   --accent-soft: #ccfbf1;
   --accent-tint: #f0fdfa;
-  --accent-ring: #14b8a6;
+  --accent-ring: #0f766e;
   --on-accent: #ffffff;
   --good: #047857;
   --good-soft: #ecfdf5;
@@ -30,9 +30,6 @@
   --radius: 10px;
   --radius-sm: 6px;
   --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 28px rgba(15, 23, 42, 0.06);
-  --space: 8px;
-  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
   --focus: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent-ring);
 }
 
@@ -49,7 +46,7 @@ html.dark {
   --accent-soft: rgba(20, 184, 166, 0.16);
   --accent-tint: rgba(20, 184, 166, 0.1);
   --accent-ring: #2dd4bf;
-  --on-accent: #ffffff;
+  --on-accent: #042f2e;
   --good: #34d399;
   --good-soft: rgba(4, 120, 87, 0.22);
   --bad: #f87171;
@@ -662,12 +659,12 @@ code {
   margin-bottom: 14px;
   background: var(--amber-soft);
   border: 1px solid #fde68a;
-  color: #78350f;
+  color: var(--amber);
 }
 
 .service-banner p {
   margin: 4px 0 0;
-  color: #92400e;
+  color: var(--amber);
   font-size: 13px;
   line-height: 1.55;
 }
@@ -695,6 +692,24 @@ code {
 .notice-icon .ui-icon {
   width: 14px;
   height: 14px;
+}
+
+.notice-region {
+  position: sticky;
+  top: 70px;
+  z-index: 5;
+}
+
+/* Notice colours are translucent in dark mode, so the region hides what scrolls below it. */
+.notice-region:has(.notice) {
+  margin-bottom: 14px;
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.notice-region .notice {
+  margin: 0;
 }
 
 .notice-icon {
@@ -1126,7 +1141,7 @@ code {
 }
 
 .required {
-  color: #9f1239;
+  color: var(--bad);
 }
 
 .url-field {
@@ -1221,10 +1236,6 @@ code {
 
 .scan-form-card textarea::placeholder {
   color: var(--muted);
-}
-
-.viewport-label {
-  margin-top: 16px;
 }
 
 .viewport-options {
@@ -2025,7 +2036,7 @@ code {
 
 .scenario-assertion span {
   font-size: 12px;
-  color: #065f46;
+  color: var(--good);
   background: var(--good-soft);
   border-radius: 5px;
   padding: 4px 8px;
@@ -2054,7 +2065,8 @@ code {
 }
 
 .approve-button:hover:not(:disabled) {
-  background: #d1fae5;
+  background: var(--good-soft);
+  border-color: var(--good);
 }
 
 .exclude-button {
@@ -2219,10 +2231,27 @@ code {
   color: var(--bad);
 }
 
+summary.run-result-title {
+  cursor: pointer;
+}
+
+summary.run-result-title::before {
+  content: '▸';
+}
+
+details[open] > summary.run-result-title::before {
+  content: '▾';
+}
+
+.run-failure {
+  margin: 10px 0;
+  color: var(--bad);
+}
+
 .failed-result p {
   width: 100%;
   margin: 0;
-  color: #9f1239;
+  color: var(--bad);
 }
 
 .page-footer {
@@ -2413,12 +2442,17 @@ code {
     width: min(280px, 86vw);
     flex-basis: auto;
     transform: translateX(-105%);
-    transition: transform 180ms ease;
+    /* Hidden, so that Tab and screen readers skip the closed drawer. */
+    visibility: hidden;
+    transition:
+      transform 180ms ease,
+      visibility 180ms;
     box-shadow: var(--shadow);
   }
 
   .sidebar.open {
     transform: translateX(0);
+    visibility: visible;
   }
 
   .sidebar-backdrop {

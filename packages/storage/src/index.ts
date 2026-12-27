@@ -51,7 +51,7 @@ export async function writeArtifact(
   kind: string,
   extension: string,
   data: Buffer | string,
-): Promise<{ id: string; storageKey: string; sha256: string; absolutePath: string }> {
+): Promise<{ id: string; storageKey: string; sha256: string }> {
   if (
     !/^[a-zA-Z0-9_-]+$/.test(scanId) ||
     !/^[a-zA-Z0-9_-]+$/.test(kind) ||
@@ -69,7 +69,6 @@ export async function writeArtifact(
     id,
     storageKey: path.join(scanId, `${id}-${kind}${extension}`).replaceAll(path.sep, '/'),
     sha256: createHash('sha256').update(bytes).digest('hex'),
-    absolutePath,
   };
 }
 

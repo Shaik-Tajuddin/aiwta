@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { Catch, ExceptionFilter, ArgumentsHost, HttpException, Logger } from '@nestjs/common';
-import { Request, Response } from 'express';
+import { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
 import { prisma } from '@aiwta/database';
 import { redactSensitiveText } from '@aiwta/contracts';
@@ -52,8 +52,41 @@ class SafeApiExceptionFilter implements ExceptionFilter {
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { cors: false });
   app.setGlobalPrefix('api/v1');
+  const appOrigin = new URL(process.env.APP_URL || 'http://localhost:3000').origin;
+  const allowedOrigins = [appOrigin, appOrigin.replace('//localhost', '//127.0.0.1')];
+  const host = process.env.API_HOST || '127.0.0.1';
+  const loopback = ['localhost', '127.0.0.1', '[::1]', '::1'];
+  // A website can point its own name at 127.0.0.1 and then read answers as "same origin".
+  app.use((request: Request, response: Response, next: NextFunction) => {
+    if (!loopback.includes(host) || loopback.includes(request.hostname)) {
+      next();
+      return;
+    }
+    response.status(403).json({
+      error: { code: 'HOST_NOT_ALLOWED', message: 'This API answers only on this machine.' },
+    });
+  });
+  // Other websites can send body-less POSTs without a CORS preflight, so reject foreign origins on every write.
+  app.use((request: Request, response: Response, next: NextFunction) => {
+    const origin = request.header('origin');
+    if (
+      ['GET', 'HEAD', 'OPTIONS'].includes(request.method) ||
+      !origin ||
+      allowedOrigins.includes(origin)
+    ) {
+      next();
+      return;
+    }
+    response.status(403).json({
+      error: {
+        code: 'ORIGIN_NOT_ALLOWED',
+        message: `Open the dashboard at ${appOrigin}, or set APP_URL to the address you use.`,
+      },
+    });
+  });
+  app.enableShutdownHooks();
   app.enableCors({
-    origin: /^https:\/\/[a-z0-9-]+-.*\.e2b\.app$|^http:\/\/(localhost|127\.0\.0\.1):3000$/,
+    origin: allowedOrigins,
     credentials: false,
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
   });
@@ -69,8 +102,8 @@ async function bootstrap() {
     );
     process.exit(1);
   }
-  await app.listen(port, '127.0.0.1');
-  Logger.log(`Local API listening on http://127.0.0.1:${port}/api/v1`, 'Bootstrap');
+  await app.listen(port, host);
+  Logger.log(`API listening on http://${host}:${port}/api/v1`, 'Bootstrap');
 }
 
 void bootstrap();

@@ -1,11 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import { createWriteStream, promises as fs } from 'node:fs';
+import { createWriteStream, promises as fs, readFileSync } from 'node:fs';
 import path from 'node:path';
 import archiver from 'archiver';
-import { TestScenarioSchema, type TestScenario, type ViewportProjectId } from '@aiwta/contracts';
+import { TestScenarioSchema, type TestScenario } from '@aiwta/contracts';
 import { localRoot, projectPath, resolveInside } from '@aiwta/storage';
 
-export const GENERATOR_VERSION = '0.1.1';
+export const GENERATOR_VERSION = '0.6.0';
+
+/** Compiled modules copied into the project, so it enforces the same network policy and runs the same checks as the scan. */
+function sharedModule(name: string, compiled: string): Record<string, string> {
+  return {
+    [`tests/${name}.js`]: readFileSync(compiled, 'utf8').replace(
+      /\n\/\/# sourceMappingURL=.*\s*$/,
+      '\n',
+    ),
+    [`tests/${name}.d.ts`]: readFileSync(compiled.replace(/\.js$/, '.d.ts'), 'utf8'),
+  };
+}
 
 function safeProjectName(value: string): string {
   return (
@@ -17,89 +28,143 @@ function safeProjectName(value: string): string {
   );
 }
 
-const VIEWPORT_PROJECT_IDS = ['desktop-chromium', 'mobile-chromium', 'mobile-webkit'] as const;
-
-// The evidence ID prefix names the viewport the element was observed in. Trust it over
-// the model-supplied viewportProjectIds, which can disagree with the evidence.
-function stepViewportProjectIds(step: TestScenario['steps'][number]): ViewportProjectId[] {
-  const observed = VIEWPORT_PROJECT_IDS.find((id) => step.evidenceId.startsWith(`${id}-`));
-  return observed ? [observed] : (step.viewportProjectIds as ViewportProjectId[]);
-}
-
 function scenarioSource(scenarios: TestScenario[]): string {
   return JSON.stringify(
-    scenarios.map((scenario) => {
-      const steps = scenario.steps.map((step) => ({
-        ...step,
-        viewportProjectIds: stepViewportProjectIds(step),
-      }));
-      return {
-        id: scenario.id,
-        title: scenario.title,
-        scenarioKey: scenario.scenarioKey,
-        steps,
-        viewportProjectIds: [
-          ...new Set(steps.flatMap((step) => step.viewportProjectIds)),
-        ] as ViewportProjectId[],
-      };
-    }),
+    scenarios.map(({ id, title, scenarioKey, steps }) => ({
+      id,
+      title,
+      scenarioKey,
+      steps,
+      viewportProjectIds: [...new Set(steps.flatMap((step) => step.viewportProjectIds))],
+    })),
     null,
     2,
   );
 }
 
 function generatedSpec(): string {
-  return `import { test, expect } from './fixtures';
+  return `import type { Locator, Page } from '@playwright/test';
+import { test, expect, open } from './fixtures';
+import { byRole, cutNetwork, formControl, pattern, scrollsToAnchor, textMatcher, toggles, visible, type Role } from './page-checks';
 import scenarios from './scenarios.json';
 
-type Step = { kind: 'title_visible' | 'heading_visible' | 'button_visible' | 'link_visible' | 'form_control_visible'; expected: string; evidenceId: string; elementId?: string; viewportProjectIds: string[] };
+type Step = { kind: string; expected: string; value?: string; minCount?: number; evidenceId: string; elementId?: string; viewportProjectIds: string[] };
 type Scenario = { id: string; title: string; scenarioKey: string; steps: Step[]; viewportProjectIds: string[] };
+const squash = (text: string | null) => (text ?? '').replace(/\\s+/g, ' ').trim();
+const shows = (locator: Locator) => expect(locator).toBeVisible();
+const showsEnough = async (locator: Locator, step: Step) => {
+  await shows(visible(locator));
+  if (step.minCount) await expect.poll(() => locator.filter({ visible: true }).count(), 'Most of the repeated elements are gone.').toBeGreaterThanOrEqual(step.minCount);
+};
+const CLICK_MS = 5000;
+
+const checks: Record<string, (page: Page, step: Step, proxy: { pause: () => void }, scriptErrors: string[]) => Promise<unknown>> = {
+  title_visible: (page, step) => expect(page).toHaveTitle(textMatcher(step.expected)),
+  heading_visible: (page, step) => showsEnough(byRole(page, 'heading', step.expected), step),
+  button_visible: (page, step) => showsEnough(byRole(page, 'button', step.expected), step),
+  link_visible: (page, step) => showsEnough(byRole(page, 'link', step.expected), step),
+  form_control_visible: (page, step) => showsEnough(formControl(page, step.expected), step),
+  no_script_errors: async (page, step, proxy, scriptErrors) => expect(scriptErrors, 'The page threw an uncaught script error.').toEqual([]),
+  // An unlabelled landmark is stored with its role as the expected text.
+  landmark_visible: (page, step) => shows(visible(byRole(page, step.value as Role, step.expected === step.value ? undefined : step.expected))),
+  image_visible: (page, step) => shows(visible(byRole(page, 'img', step.expected))),
+  link_target: async (page, step) => {
+    const link = visible(byRole(page, 'link', step.expected));
+    await shows(link);
+    await expect.poll(() => link.evaluate((node) => {
+      const url = new URL(node.getAttribute('href') ?? '', node.baseURI);
+      return url.origin === location.origin ? url.pathname : url.origin + url.pathname;
+    })).toBe(step.value);
+  },
+  field_required: async (page, step) => {
+    const field = visible(formControl(page, step.expected));
+    await shows(field);
+    await expect(field).toHaveJSProperty('required', true);
+  },
+  page_language: (page, step) => expect(page.locator('html')).toHaveAttribute('lang', step.expected),
+  meta_description: (page, step) => expect.poll(async () => squash(await page.locator('meta[name="description"]').first().getAttribute('content'))).toMatch(pattern(step.expected)),
+  disclosure_toggles: async (page, step, proxy) => {
+    await cutNetwork(page, proxy);
+    expect(await toggles(page, step.expected, CLICK_MS), 'The control should open and close again.').toBe(true);
+  },
+  anchor_scrolls: async (page, step, proxy) => {
+    await cutNetwork(page, proxy);
+    expect(await scrollsToAnchor(page, step.expected, step.value!, CLICK_MS), 'The link should scroll to its section.').toBe(true);
+  },
+};
+
+const CLICKS = ['disclosure_toggles', 'anchor_scrolls'];
 
 for (const scenario of scenarios as Scenario[]) {
-  test(\`\${scenario.title} [\${scenario.id}]\`, async ({ page }, testInfo) => {
-    if (!scenario.viewportProjectIds.includes(testInfo.project.name)) test.skip(true, 'Scenario is not scoped to this browser project.');
-    const baseUrl = process.env.BASE_URL;
-    if (!baseUrl) throw new Error('Set BASE_URL to the authorized page you want to test.');
-    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+  const title = \`\${scenario.title} [\${scenario.id}]\`;
+  const run = async (page: Page, proxy: { pause: () => void }, scriptErrors: string[]) => {
     for (const step of scenario.steps) {
-      if (!scenario.viewportProjectIds.includes(testInfo.project.name)) continue;
-      if (step.kind === 'title_visible') await expect(page).toHaveTitle(step.expected);
-      else if (step.kind === 'heading_visible') await expect(page.getByRole('heading', { name: step.expected, exact: true })).toBeVisible();
-      else if (step.kind === 'button_visible') await expect(page.getByRole('button', { name: step.expected, exact: true })).toBeVisible();
-      else if (step.kind === 'link_visible') await expect(page.getByRole('link', { name: step.expected, exact: true })).toBeVisible();
-      else if (step.kind === 'form_control_visible') await expect(page.getByLabel(step.expected, { exact: true })).toBeVisible();
+      if (!step.viewportProjectIds.includes(test.info().project.name)) continue;
+      const check = checks[step.kind];
+      if (!check) throw new Error(\`Unsupported step kind: \${step.kind}\`);
+      await check(page, step, proxy, scriptErrors);
     }
-  });
+  };
+  const skipOthers = () => test.skip(!scenario.viewportProjectIds.includes(test.info().project.name), 'Scenario is not scoped to this browser project.');
+  if (scenario.steps.some((step) => CLICKS.includes(step.kind)))
+    // A click changes the page and cuts its network, so it gets a page and a proxy of its own.
+    test(title, async ({ page, clickProxy }) => {
+      skipOthers();
+      await run(page, clickProxy, await open(page));
+    });
+  else
+    test(title, async ({ loaded, egressProxy }) => {
+      skipOthers();
+      await run(loaded.page, egressProxy, loaded.scriptErrors);
+    });
 }
 `;
 }
 
 function generatedFixtures(): string {
-  return `import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
-import ipaddr from 'ipaddr.js';
-import { test as base, expect } from '@playwright/test';
+  return `import { test as base, expect, type Page } from '@playwright/test';
+import { startEgressProxy, type EgressProxy } from './network-policy';
+import { blockWebRtc, isScriptError, settle } from './page-checks';
 
-const allowlist = new Set((process.env.DEV_TARGET_ALLOWLIST || '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean));
-async function assertPublicRequest(value: string) {
-  const url = new URL(value);
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Blocked unsupported or credential-bearing URL.');
-  const host = url.hostname.replace(/^\\[|\\]$/g, '').toLowerCase();
-  const port = url.port || (url.protocol === 'https:' ? '443' : '80');
-  if (allowlist.has(\`\${host}:\${port}\`)) return;
-  const addresses = isIP(host) ? [{ address: host }] : await lookup(host, { all: true, verbatim: true }).catch(() => []);
-  if (!addresses.length || addresses.some(({ address }) => ipaddr.parse(address).range() !== 'unicast')) throw new Error('Blocked private, reserved, or unresolved target. Add an exact host:port only for a system you control.');
+/** Opens the page, waits for it to settle and returns the script errors seen until then. */
+export async function open(page: Page): Promise<string[]> {
+  const baseUrl = process.env.BASE_URL;
+  if (!baseUrl) throw new Error('Set BASE_URL to the authorized page you want to test.');
+  const scriptErrors: string[] = [];
+  page.on('pageerror', (error) => { if (isScriptError(error.message)) scriptErrors.push(error.message); });
+  await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await settle(page);
+  return [...scriptErrors];
 }
 
-export const test = base.extend({
-  page: async ({ page }, use) => {
-    await page.route('**/*', async (route) => {
-      const value = route.request().url();
-      if (/^(data|blob|about):/i.test(value)) { await route.continue(); return; }
-      try { await assertPublicRequest(value); await route.continue(); }
-      catch { await route.abort('blockedbyclient'); }
-    });
-    await use(page);
+// Every browser connection, including redirects, goes through a proxy that refuses private addresses.
+export const test = base.extend<{ clickProxy: EgressProxy }, { egressProxy: EgressProxy; loaded: { page: Page; scriptErrors: string[] } }>({
+  egressProxy: [async ({}, use) => {
+    const proxy = await startEgressProxy();
+    await use(proxy);
+    await proxy.close();
+  }, { scope: 'worker' }],
+  launchOptions: [async ({ launchOptions, egressProxy }, use) => {
+    await use({ ...launchOptions, proxy: { server: egressProxy.url } });
+  }, { scope: 'worker' }],
+  // Checks that only read share one loaded page, because heavy pages take many seconds to load.
+  loaded: [async ({ browser }, use, workerInfo) => {
+    const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = workerInfo.project.use;
+    const context = await browser.newContext({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, serviceWorkers: 'block' });
+    await blockWebRtc(context);
+    const page = await context.newPage();
+    await use({ page, scriptErrors: await open(page) });
+    await context.close();
+  }, { scope: 'worker', timeout: 90000 }],
+  clickProxy: async ({}, use) => {
+    const proxy = await startEgressProxy();
+    await use(proxy);
+    await proxy.close();
+  },
+  proxy: async ({ clickProxy }, use) => use({ server: clickProxy.url }),
+  context: async ({ context }, use) => {
+    await blockWebRtc(context);
+    await use(context);
   }
 });
 export { expect };
@@ -112,13 +177,15 @@ function generatedConfig(): string {
 export default defineConfig({
   testDir: './tests',
   fullyParallel: true,
+  workers: 2,
   forbidOnly: true,
   retries: 0,
   reporter: [['list'], ['json', { outputFile: 'reports/results.json' }], ['html', { outputFolder: 'reports/html', open: 'never' }]],
   outputDir: 'test-results',
-  timeout: 30000,
+  // Click tests load the page themselves, which takes a while on heavy pages.
+  timeout: 120000,
   expect: { timeout: 5000 },
-  use: { actionTimeout: 10000, navigationTimeout: 30000, screenshot: 'only-on-failure', trace: 'retain-on-failure', video: 'retain-on-failure' },
+  use: { actionTimeout: 10000, navigationTimeout: 30000, serviceWorkers: 'block', screenshot: 'only-on-failure', trace: 'retain-on-failure', video: 'retain-on-failure' },
   projects: [
     { name: 'desktop-chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } },
     { name: 'mobile-chromium', use: { ...devices['Pixel 7'] } },
@@ -173,8 +240,9 @@ function projectFiles(projectName: string, scenarios: TestScenario[]): Record<st
     'playwright.config.ts': generatedConfig(),
     'tests/fixtures.ts': generatedFixtures(),
     'tests/generated.spec.ts': generatedSpec(),
-    // Spec imports ./scenarios.json; keep the JSON beside the test file.
     'tests/scenarios.json': scenarioSource(checked) + '\n',
+    ...sharedModule('network-policy', require.resolve('@aiwta/security')),
+    ...sharedModule('page-checks', path.join(__dirname, '../dist/page-checks.js')),
     '.env.example': 'BASE_URL=\nDEV_TARGET_ALLOWLIST=\n',
     '.gitignore':
       'node_modules/\n.env\nplaywright/.auth/\nplaywright-report/\ntest-results/\nreports/\n',
@@ -197,7 +265,7 @@ $env:DEV_TARGET_ALLOWLIST = "127.0.0.1:3010"
 npm test
 \`\`\`
 
-The generated project does not load \`.env\` automatically; set variables in the shell or use a dotenv loader you trust. These tests use visible browser evidence from one scan. They do not assert hidden business rules. Review each scenario and its evidence before using it against a live system. No credentials, cookies, or live auth state are included. Browser requests are checked against a private-address policy; set \`DEV_TARGET_ALLOWLIST\` only for exact local targets you control.
+The generated project does not load \`.env\` automatically; set variables in the shell or use a dotenv loader you trust. These tests use visible browser evidence from one scan. Some checks click disclosure buttons and in-page links that were tried and undone during the scan. They do not assert hidden business rules. Review each scenario and its evidence before using it against a live system. No credentials, cookies, or live auth state are included. All browser traffic goes through a local proxy (\`tests/network-policy.js\`) that refuses private addresses, including after redirects; set \`DEV_TARGET_ALLOWLIST\` only for exact local targets you control.
 `,
     'manifest.json':
       JSON.stringify(

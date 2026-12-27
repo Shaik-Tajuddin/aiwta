@@ -1,4 +1,14 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { ScansService } from './scans.service';
 
 @Controller('scans')
@@ -16,46 +26,51 @@ export class ScansController {
   }
 
   @Get()
-  list() {
-    return this.scans.listScans();
+  list(@Query('limit') limit?: string) {
+    return this.scans.listScans(Number(limit));
   }
 
   @Get(':scanId')
-  get(@Param('scanId') scanId: string) {
+  get(@Param('scanId', ParseUUIDPipe) scanId: string) {
     return this.scans.getScan(scanId);
   }
 
   @Get(':scanId/scenarios')
-  scenarios(@Param('scanId') scanId: string) {
+  scenarios(@Param('scanId', ParseUUIDPipe) scanId: string) {
     return this.scans.getScenarios(scanId);
   }
 
   @Patch(':scanId/scenarios/:scenarioId')
   review(
-    @Param('scanId') scanId: string,
-    @Param('scenarioId') scenarioId: string,
+    @Param('scanId', ParseUUIDPipe) scanId: string,
+    @Param('scenarioId', ParseUUIDPipe) scenarioId: string,
     @Body() body: unknown,
   ) {
     return this.scans.reviewScenario(scanId, scenarioId, body);
   }
 
+  @Post(':scanId/scenarios/approve-ready')
+  approveReady(@Param('scanId', ParseUUIDPipe) scanId: string) {
+    return this.scans.approveReady(scanId);
+  }
+
   @Post(':scanId/generate')
-  generate(@Param('scanId') scanId: string) {
+  generate(@Param('scanId', ParseUUIDPipe) scanId: string) {
     return this.scans.generateProject(scanId);
   }
 
   @Post(':scanId/cancel')
-  cancel(@Param('scanId') scanId: string) {
+  cancel(@Param('scanId', ParseUUIDPipe) scanId: string) {
     return this.scans.cancelScan(scanId);
   }
 
   @Post(':scanId/rescan')
-  rescan(@Param('scanId') scanId: string) {
+  rescan(@Param('scanId', ParseUUIDPipe) scanId: string) {
     return this.scans.rescanScan(scanId);
   }
 
   @Delete(':scanId')
-  remove(@Param('scanId') scanId: string) {
+  remove(@Param('scanId', ParseUUIDPipe) scanId: string) {
     return this.scans.deleteScan(scanId);
   }
 }

@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Post, Res } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { promises as fs } from 'node:fs';
 import { ScansService } from './scans.service';
@@ -8,24 +8,27 @@ export class ProjectsController {
   constructor(private readonly scans: ScansService) {}
 
   @Post('projects/:projectId/execute')
-  execute(@Param('projectId') projectId: string) {
+  execute(@Param('projectId', ParseUUIDPipe) projectId: string) {
     return this.scans.startExecution(projectId);
   }
 
   @Get('projects/:projectId/download')
-  async download(@Param('projectId') projectId: string, @Res() response: Response) {
+  async download(@Param('projectId', ParseUUIDPipe) projectId: string, @Res() response: Response) {
     const file = await this.scans.downloadProject(projectId);
     await this.sendLocalFile(response, file.absolutePath, file.filename);
   }
 
   @Get('executions/:executionId/report')
-  async report(@Param('executionId') executionId: string, @Res() response: Response) {
+  async report(
+    @Param('executionId', ParseUUIDPipe) executionId: string,
+    @Res() response: Response,
+  ) {
     const file = await this.scans.downloadExecutionReport(executionId);
     await this.sendLocalFile(response, file.absolutePath, file.filename);
   }
 
   @Get('executions/:executionId')
-  execution(@Param('executionId') executionId: string) {
+  execution(@Param('executionId', ParseUUIDPipe) executionId: string) {
     return this.scans.getExecution(executionId);
   }
 

@@ -7,21 +7,21 @@ Status: in progress (no commit)
 
 ### Removed unused direct `zod` dependencies
 
-| Package | Change | Verification |
-| ------- | ------ | ------------ |
-| `@aiwta/ai-provider` | Removed `zod@3.25.76` from `dependencies` | `pnpm --filter @aiwta/ai-provider test` — 8 pass |
+| Package                  | Change                                    | Verification                                         |
+| ------------------------ | ----------------------------------------- | ---------------------------------------------------- |
+| `@aiwta/ai-provider`     | Removed `zod@3.25.76` from `dependencies` | `pnpm --filter @aiwta/ai-provider test` — 8 pass     |
 | `@aiwta/scenario-engine` | Removed `zod@3.25.76` from `dependencies` | `pnpm --filter @aiwta/scenario-engine test` — 5 pass |
-| `pnpm-lock.yaml` | Dropped importer entries for those deps | `pnpm install` OK |
+| `pnpm-lock.yaml`         | Dropped importer entries for those deps   | `pnpm install` OK                                    |
 
 `zod` remains on `@aiwta/contracts` (sole importer).
 
 ## Retained (and why)
 
-| Dependency | Why kept |
-| ---------- | -------- |
-| `playwright` on browser-worker | Required for inspection |
-| `archiver` on code-generator | ZIP export |
-| Nest + BullMQ + Prisma | Core API/queue/DB |
+| Dependency                         | Why kept                                                               |
+| ---------------------------------- | ---------------------------------------------------------------------- |
+| `playwright` on browser-worker     | Required for inspection                                                |
+| `archiver` on code-generator       | ZIP export                                                             |
+| Nest + BullMQ + Prisma             | Core API/queue/DB                                                      |
 | Duplicate `typescript`/`tsx` decls | Safe to catalog later; not removed yet to avoid tooling churn mid-pass |
 
 ## Deferred

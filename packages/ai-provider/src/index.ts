@@ -1,10 +1,15 @@
 import {
-  ScenarioGenerationResponseSchema,
+  EvidenceClassSchema,
+  ReviewStatusSchema,
+  ScenarioCategorySchema,
+  ScenarioPrioritySchema,
+  TestScenarioSchema,
+  viewportProjectIds,
   redactSensitiveText,
   type PageObservation,
   type TestScenario,
 } from '@aiwta/contracts';
-import { buildMockScenarios } from '@aiwta/scenario-engine';
+import { buildEngineScenarios } from '@aiwta/scenario-engine';
 
 export interface AiUsage {
   promptTokens?: number;
@@ -125,45 +130,49 @@ function safeUrlPath(value: string): string {
 }
 
 export function toSanitizedEvidence(observations: PageObservation[], maxChars = 30000): string {
-  // Shrink headings and controls per observation until the JSON fits; never cut the string,
-  // because a truncated JSON document cannot be parsed later.
-  const build = (controlCap: number, headingCap: number) =>
-    observations.map((observation) => ({
-      viewport: observation.viewportProjectId,
-      viewportSize: observation.viewport,
-      pageStatus: observation.pageStatus,
-      title: observation.title ? redactSensitiveText(observation.title) : null,
-      pagePath: safeUrlPath(observation.finalUrl),
-      headings: observation.headings
-        .slice(0, headingCap)
-        .map((heading) => ({ ...heading, text: redactSensitiveText(heading.text) })),
-      controls: observation.elements.slice(0, controlCap).map((element) => ({
-        id: element.id,
-        evidenceId: element.evidenceId,
-        type: element.type,
-        role: element.role,
-        name: element.accessibleName ? redactSensitiveText(element.accessibleName) : undefined,
-        label: element.label ? redactSensitiveText(element.label) : undefined,
-        placeholder: element.placeholder ? redactSensitiveText(element.placeholder) : undefined,
-        inputType: element.inputType,
-        visible: element.visible,
-        enabled: element.enabled,
-        required: element.required,
-        hrefPath: element.href ? safeUrlPath(element.href) : undefined,
+  const build = (maxHeadings: number, maxControls: number) =>
+    JSON.stringify(
+      observations.map((observation) => ({
+        viewport: observation.viewportProjectId,
+        viewportSize: observation.viewport,
+        pageStatus: observation.pageStatus,
+        title: observation.title ? redactSensitiveText(observation.title) : null,
+        titleEvidenceId: observation.titleEvidenceId,
+        pagePath: safeUrlPath(observation.finalUrl),
+        headings: observation.headings
+          .filter((heading) => heading.locatorVerified !== false)
+          .slice(0, maxHeadings)
+          .map((heading) => ({ ...heading, text: redactSensitiveText(heading.text) })),
+        controls: observation.elements
+          .filter((element) => element.locatorVerified !== false)
+          .slice(0, maxControls)
+          .map((element) => ({
+            id: element.id,
+            evidenceId: element.evidenceId,
+            type: element.type,
+            role: element.role,
+            name: element.accessibleName ? redactSensitiveText(element.accessibleName) : undefined,
+            label: element.label ? redactSensitiveText(element.label) : undefined,
+            placeholder: element.placeholder ? redactSensitiveText(element.placeholder) : undefined,
+            inputType: element.inputType,
+            visible: element.visible,
+            enabled: element.enabled,
+            required: element.required,
+            hrefPath: element.href ? safeUrlPath(element.href) : undefined,
+          })),
+        documentOverflow: observation.documentOverflow,
       })),
-      documentOverflow: observation.documentOverflow,
-    }));
-  for (const [controlCap, headingCap] of [
-    [100, 60],
-    [50, 30],
-    [25, 15],
-    [10, 8],
-    [0, 0],
-  ] as const) {
-    const serialized = JSON.stringify(build(controlCap, headingCap));
-    if (serialized.length <= maxChars) return serialized;
+    );
+  let headings = 60;
+  let controls = 100;
+  let serialized = build(headings, controls);
+  // Drop whole items until it fits, so the result is always valid JSON.
+  while (serialized.length > maxChars && headings + controls > 0) {
+    headings = Math.floor(headings * 0.8);
+    controls = Math.floor(controls * 0.8);
+    serialized = build(headings, controls);
   }
-  return JSON.stringify(build(0, 0));
+  return serialized;
 }
 
 function asNonEmptyText(value: unknown): string | undefined {
@@ -203,6 +212,28 @@ function extractJson(content: unknown): unknown {
   }
 }
 
+/** Keeps the valid scenarios so that one malformed item does not discard the whole answer. */
+export function parseScenarios(raw: unknown): TestScenario[] {
+  const items = (raw as { scenarios?: unknown } | null)?.scenarios;
+  if (!Array.isArray(items))
+    throw new AiProviderError(
+      'AI_OUTPUT_SCHEMA_INVALID',
+      'AI output did not contain a scenarios array.',
+    );
+  const results = items.slice(0, 60).map((item) => TestScenarioSchema.safeParse(item));
+  const valid = results.flatMap((result) => (result.success ? [result.data] : []));
+  const firstError = results.find((result) => !result.success)?.error;
+  if (!valid.length && firstError)
+    throw new AiProviderError(
+      'AI_OUTPUT_SCHEMA_INVALID',
+      `AI output did not match the scenario contract: ${firstError.issues
+        .slice(0, 3)
+        .map((issue) => `${issue.path.join('.')} ${issue.message}`)
+        .join('; ')}`,
+    );
+  return valid;
+}
+
 export function assertSafeBaseUrl(baseUrl: string): string {
   let parsed: URL;
   try {
@@ -230,26 +261,31 @@ export function assertSafeBaseUrl(baseUrl: string): string {
   return parsed.toString().replace(/\/$/, '');
 }
 
+/** `mock` is the old name of the engine, still found in existing .env files. */
+export function resolveProvider(raw: string | undefined = process.env.AI_PROVIDER): string {
+  const provider = (raw ?? '').trim().toLowerCase();
+  return !provider || provider === 'mock' ? 'engine' : provider;
+}
+
 export async function generateScenarios(
   input: GenerateScenarioInput,
 ): Promise<GenerateScenarioResult> {
-  const provider = (input.provider ?? process.env.AI_PROVIDER ?? 'mock').trim().toLowerCase();
+  const provider = resolveProvider(input.provider);
   const promptVersion = 'scenario-v1';
-  if (provider === 'mock') {
+  if (provider === 'engine') {
     return {
-      scenarios: buildMockScenarios({
+      scenarios: buildEngineScenarios({
         observations: input.observations,
-        requirements: input.requirements ?? '',
       }),
-      model: 'deterministic-mock',
-      provider: 'mock',
+      model: 'rule-engine',
+      provider: 'engine',
       promptVersion,
     };
   }
   if (provider !== 'openai-compatible')
     throw new AiProviderError(
       'AI_PROVIDER_UNSUPPORTED',
-      `Unsupported AI_PROVIDER "${provider}". Use "mock" or "openai-compatible".`,
+      `Unsupported AI_PROVIDER "${provider}". Use "engine" or "openai-compatible".`,
     );
 
   const baseUrl = assertSafeBaseUrl(input.baseUrl ?? process.env.AI_BASE_URL ?? '');
@@ -291,14 +327,29 @@ export async function generateScenarios(
     ],
   };
   if (reasoningEffort) requestBody.reasoning_effort = reasoningEffort;
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const send = () =>
+    fetch(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
       body: JSON.stringify(requestBody),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal,
     });
+  let response: Response;
+  let detail = '';
+  try {
+    response = await send();
+    // Newer OpenAI models reject these two, and report one at a time.
+    while (response.status === 400) {
+      detail = summarizeProviderErrorBody(await response.text());
+      if ('max_tokens' in requestBody && detail.includes('max_tokens')) {
+        requestBody.max_completion_tokens = requestBody.max_tokens;
+        delete requestBody.max_tokens;
+      } else if ('temperature' in requestBody && detail.includes('temperature'))
+        delete requestBody.temperature;
+      else break;
+      response = await send();
+    }
   } catch (error) {
     if (error instanceof Error && error.name === 'TimeoutError')
       throw new AiProviderError('AI_TIMEOUT', `AI request timed out after ${timeoutMs} ms.`);
@@ -309,7 +360,7 @@ export async function generateScenarios(
   }
   if (!response.ok) {
     const status = response.status;
-    const detail = summarizeProviderErrorBody(await response.text().catch(() => ''));
+    if (status !== 400) detail = summarizeProviderErrorBody(await response.text().catch(() => ''));
     const hint = detail ? `${providerStatusHint(status)} ${detail}` : providerStatusHint(status);
     throw new AiProviderError('AI_PROVIDER_ERROR', `AI request failed. ${hint}`);
   }
@@ -319,17 +370,7 @@ export async function generateScenarios(
     }>;
     usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
   };
-  const message = body.choices?.[0]?.message;
-  const content = pickAssistantText(message);
-  const parsed = ScenarioGenerationResponseSchema.safeParse(extractJson(content));
-  if (!parsed.success)
-    throw new AiProviderError(
-      'AI_OUTPUT_SCHEMA_INVALID',
-      `AI output did not match the scenario contract: ${parsed.error.issues
-        .slice(0, 3)
-        .map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`)
-        .join('; ')}`,
-    );
+  const scenarios = parseScenarios(extractJson(pickAssistantText(body.choices?.[0]?.message)));
   const usage = body.usage
     ? {
         ...(typeof body.usage.prompt_tokens === 'number'
@@ -343,11 +384,5 @@ export async function generateScenarios(
           : {}),
       }
     : undefined;
-  return {
-    scenarios: parsed.data.scenarios,
-    model,
-    provider,
-    ...(usage ? { usage } : {}),
-    promptVersion,
-  };
+  return { scenarios, model, provider, ...(usage ? { usage } : {}), promptVersion };
 }
